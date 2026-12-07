@@ -10,7 +10,7 @@ config set network wifi.sq.good -91
 config set network wifi.sq.bad -95
 
 # Vehicle type: official e-Golf. Changes to VWEGS once the SOVS layer is flashed.
-config set auto vehicle.type VWEG
+config set auto vehicle.type VWEGS
 
 # No OTA on this module (4 MB, factory partition only): no automatic updates
 config set auto ota no

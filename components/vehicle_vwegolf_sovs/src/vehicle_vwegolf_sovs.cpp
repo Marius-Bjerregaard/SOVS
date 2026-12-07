@@ -37,6 +37,8 @@ OvmsVehicleVWeGolfSovs::OvmsVehicleVWeGolfSovs() {
     m_cmd_seq = esp_random() % 50000u;
 #endif
     m_hvac_last = StandardMetrics.ms_v_env_hvac->AsBool();
+    ExtrasInit();
+    AutoInit();
     PublishSettings();
 }
 
@@ -73,6 +75,13 @@ int OvmsVehicleVWeGolfSovs::Now() {
 int OvmsVehicleVWeGolfSovs::CfgInt(const char* key, int def, int lo, int hi) {
     int v = MyConfig.GetParamValueInt("xvg", key, def);
     return (v < lo || v > hi) ? def : v;
+}
+
+// (yes/no the way OVMS config stores it; upstream's host-test mock has no bool parser)
+bool OvmsVehicleVWeGolfSovs::CfgBool(const char* key, bool def) {
+    std::string v = MyConfig.GetParamValue("xvg", key, "");
+    if (v.empty()) return def;
+    return v == "yes" || v == "1" || v == "true" || v == "on";
 }
 
 // Remote climate/charge is only for a parked, switched-off car. The official
@@ -368,6 +377,12 @@ void OvmsVehicleVWeGolfSovs::Ticker1(uint32_t ticker) {
     int now = Now();
     CmdTick(now);
     RunTick(now);
+    ExtrasTick(now);
+    if (!m_auto_tick_off) {
+        time_t wall = time(NULL);
+        KeepWarmTick(now, wall);
+        PlanTick(now, wall);
+    }
 
     // An event the instant climate starts or stops, from any source (app, the
     // car's own timer, the dashboard). The V3 server forwards events, and the

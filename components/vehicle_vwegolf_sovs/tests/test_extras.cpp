@@ -1,0 +1,142 @@
+// Extra metrics and reminders (sovs_extras.cpp).
+#include "test_util.hpp"
+
+#include <cmath>
+
+static void frame(Car& c, uint32_t id, std::initializer_list<uint8_t> bytes) {
+    CAN_frame_t f{};
+    f.MsgID = id;
+    f.origin = c.v->m_can3;
+    f.FIR.B.DLC = 8;
+    int i = 0;
+    for (uint8_t b : bytes) f.data.u8[i++] = b;
+    c.v->IncomingFrameCan3(&f);
+}
+
+// 0x5CA with the given energy content (kWh, 50 Wh steps).
+static void soe(Car& c, float kwh) {
+    uint16_t raw = (uint16_t)lroundf(kwh * 20.0F);
+    frame(c, 0x5CA, {0, (uint8_t)((raw & 0x0F) << 4), (uint8_t)((raw >> 4) & 0x7F), 0, 0, 0, 0, 0});
+}
+
+static float num(const char* name) { return (float)g_metrics.numbers[name]; }
+
+void test_extras() {
+    printf("\n== extras: energy, capacity, 12 V ==\n");
+    {
+        Car c;
+        StandardMetrics.ms_v_bat_soc->SetValue(50.0F);
+        soe(c, 10.0F);
+        CHECK(fabsf(num("xvg.b.energy") - 10.0F) < 0.01F, "0x5CA gives xvg.b.energy (kWh left)");
+        CHECK(fabsf(num("xvg.b.capacity") - 20.0F) < 0.11F, "capacity estimate = energy / SOC");
+        CHECK(fabsf(num("ms_v_bat_capacity") - 10.0F) < 0.01F, "official decoding still runs first");
+
+        frame(c, 0x5CA, {0, 0xF0, 0x7F, 0, 0, 0, 0, 0});
+        CHECK(fabsf(num("xvg.b.energy") - 10.0F) < 0.01F, "start-up sentinel ignored");
+
+        StandardMetrics.ms_v_bat_soc->SetValue(10.0F);
+        float before = c.v->CapEstForTest();
+        soe(c, 3.0F);
+        CHECK(c.v->CapEstForTest() == before, "no capacity estimate at low SOC");
+
+        frame(c, 0x3B1, {0, 0, 0, 0, 0x84, 0, 0, 0});
+        CHECK(fabsf(num("xvg.b.12v") - 13.2F) < 0.01F, "0x3B1 gives xvg.b.12v");
+    }
+    {
+        Car c;
+        c.cfg("cap_est", "19500");
+        OvmsVehicleVWeGolfSovs v2;
+        CHECK(fabsf(v2.CapEstForTest() - 19.5F) < 0.01F, "saved capacity estimate loaded at start");
+    }
+    {
+        Car c;
+        StandardMetrics.ms_v_bat_soc->SetValue(60.0F);
+        soe(c, 12.0F);
+        c.tick(SOVS_CAP_SAVE_SECS + 2);
+        CHECK(MyConfig.GetParamValueInt("xvg", "cap_est", 0) == 20000, "capacity estimate saved to config");
+    }
+
+    printf("\n== extras: energy charged ==\n");
+    {
+        Car c;
+        StandardMetrics.ms_v_bat_soc->SetValue(40.0F);
+        soe(c, 8.0F);
+        c.plug(true);
+        c.charging(true);
+        c.tick();
+        soe(c, 9.5F);
+        c.tick();
+        CHECK(fabsf(c.v->ChargeKwhForTest() - 1.5F) < 0.01F, "kWh charged follows the energy content");
+        c.charging(false);
+        c.tick();
+        CHECK(fabsf(c.v->ChargeKwhForTest() - 1.5F) < 0.01F, "kept after the charge ends");
+        c.charging(true);
+        c.tick();
+        CHECK(c.v->ChargeKwhForTest() == 0.0F, "next charge starts from zero");
+    }
+
+    printf("\n== extras: local time ==\n");
+    {
+        Car c;
+        c.v->LocalTimeForTest(1000);
+        CHECK(g_metrics.strings["xvg.m.localtime"].empty(), "no local time before the clock is set");
+        c.v->LocalTimeForTest(1765000000);
+        CHECK(g_metrics.strings["xvg.m.localtime"].rfind("2025-12-0", 0) == 0, "local time published");
+    }
+
+    printf("\n== reminders ==\n");
+    {
+        Car c;
+        StandardMetrics.ms_v_env_locked->SetValue(true);
+        c.tick(11 * 60);
+        CHECK(MyNotify.count == 0, "locked car: no reminder");
+        StandardMetrics.ms_v_env_locked->SetValue(false);
+        c.tick(9 * 60);
+        CHECK(MyNotify.count == 0, "unlocked 9 min: not yet");
+        c.tick(70);
+        CHECK(MyNotify.count == 1 && MyNotify.last_subtype == "xvg.lock", "unlocked 10 min: reminder");
+        c.tick(30 * 60);
+        CHECK(MyNotify.count == 1, "only one reminder per occasion");
+        StandardMetrics.ms_v_env_locked->SetValue(true);
+        c.tick(5);
+        StandardMetrics.ms_v_env_locked->SetValue(false);
+        c.tick(10 * 60 + 5);
+        CHECK(MyNotify.count == 2, "locked and unlocked again: new reminder");
+    }
+    {
+        Car c;
+        c.cfg("warn_unlock_min", "0");
+        c.tick(30 * 60);
+        CHECK(MyNotify.count == 0, "warn_unlock_min 0: reminder off");
+    }
+    {
+        Car c;
+        StandardMetrics.ms_v_env_locked->SetValue(true);
+        StandardMetrics.ms_v_bat_soc->SetValue(55.0F);
+        c.plug(true);
+        c.tick(14 * 60);
+        CHECK(MyNotify.count == 0, "plugged, idle 14 min: not yet");
+        c.tick(70);
+        CHECK(MyNotify.count == 1 && MyNotify.last_subtype == "xvg.charge", "plugged, idle 15 min: reminder");
+        c.tick(60 * 60);
+        CHECK(MyNotify.count == 1, "once per plug-in");
+    }
+    {
+        Car c;
+        StandardMetrics.ms_v_env_locked->SetValue(true);
+        StandardMetrics.ms_v_bat_soc->SetValue(55.0F);
+        c.plug(true);
+        c.charging(true);
+        c.tick(20 * 60);
+        CHECK(MyNotify.count == 0, "charging: no reminder");
+        c.charging(false);
+        c.v->m_auto_tick_off = true;
+        c.v->PlanPausedForTest(true);
+        c.tick(20 * 60);
+        CHECK(MyNotify.count == 0, "held back by the charge plan: no reminder");
+        c.v->PlanPausedForTest(false);
+        StandardMetrics.ms_v_bat_soc->SetValue(99.0F);
+        c.tick(20 * 60);
+        CHECK(MyNotify.count == 0, "battery full: no reminder");
+    }
+}

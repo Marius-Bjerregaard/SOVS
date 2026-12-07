@@ -59,7 +59,41 @@
 // Wall clock before this (2024-01-01 00:00 UTC) = not set yet (no GPS/network time).
 #define SOVS_CLOCK_MIN_EPOCH      1704067200L
 
-class OvmsVehicleVWeGolfSovs : public OvmsVehicleVWeGolf {
+// --- Reminders (minutes, 0 = off) ---------------------------------------------
+#define SOVS_WARN_UNLOCK_DEF      10    // xvg warn_unlock_min: car off and unlocked
+#define SOVS_WARN_PLUG_DEF        15    // xvg warn_plug_min: cable in, not charging
+#define SOVS_WARN_PLUG_SOC_MAX    97.0F // no plug reminder at or above this SOC
+
+// --- Battery extras -------------------------------------------------------------
+// 0x5CA is the energy LEFT in the pack (SOE). Full usable capacity is estimated
+// as SOE / SOC (only above SOVS_CAP_MIN_SOC, smoothed); SOH = capacity / nominal
+// (config xvg bat_nominal, kWh x10, default 212 = 21.2 kWh usable for a 2016 car).
+#define SOVS_CAP_MIN_SOC          30.0F
+#define SOVS_BAT_NOMINAL_DEF      212
+#define SOVS_CAP_SAVE_SECS        3600  // persist the estimate at most this often...
+#define SOVS_CAP_SAVE_DELTA       0.1F  // ...and only when it moved this much (kWh)
+
+// --- Keep-warm on short stops ---------------------------------------------------
+#define SOVS_STOP_DELAY_S         20    // wait after switch-off (driver may restart)
+#define SOVS_STOP_WAIT_S          90    // then keep trying this long (busy / car not settled)
+#define SOVS_STOP_RADIUS_DEF      300   // m around a known place (xvg cc_stop_places)
+#define SOVS_STOP_MINDRIVE_DEF    3     // xvg cc_stop_mindrive: car on at least this many min
+
+// --- Cheap-charging plan ---------------------------------------------------------
+#define SOVS_PLAN_MAX_ATTEMPTS    3     // start/stop attempts per plan change
+#define SOVS_PLAN_RETRY_S         60    // seconds between attempts
+
+// The official module talks to the comfort bus as "can3" (second MCP2515 of the
+// standard OVMS box). The T-Call board has the comfort bus on the ESP32's own
+// CAN ("can1") and no can3 at all. This helper is constructed BEFORE the
+// official vehicle class and makes the name "can3" resolve to can1, so the
+// unmodified official code runs on this board. Config xvg kcan_bus (default 1)
+// names the real bus; 3 = leave everything as official OVMS has it.
+struct SovsKcanAlias {
+    SovsKcanAlias();
+};
+
+class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf {
  public:
     OvmsVehicleVWeGolfSovs();
     ~OvmsVehicleVWeGolfSovs();
@@ -98,7 +132,21 @@ class OvmsVehicleVWeGolfSovs : public OvmsVehicleVWeGolf {
     void SetCmdResult(const char* op, const char* target, const char* result,
                       const char* reason = "");
 
+    // Extra decoding on top of the official one (which runs first, unchanged).
+    void IncomingFrameCan3(CAN_frame_t* p_frame) override;
+
     // Test access.
+    float SoeForTest() const { return m_soe; }
+    float CapEstForTest() const { return m_cap_est; }
+    float ChargeKwhForTest() const { return m_chg_kwh; }
+    void  LocalTimeForTest(time_t t) { PublishLocalTime(t); }
+    void  PlanPausedForTest(bool p) { m_plan_paused = p; }
+    void  AutoTickForTest(int now, time_t wall) { KeepWarmTick(now, wall); PlanTick(now, wall); }
+    bool  StopRuleForTest(time_t wall, float lat, float lon, bool gps) {
+        const char* why; return StopRuleApplies(wall, lat, lon, gps, &why);
+    }
+    // Tests drive the automatic features with their own clock.
+    bool  m_auto_tick_off = false;
     bool CmdPending() const { return m_cmd.op != OP_NONE; }
     bool RunActive() const { return m_run.active; }
     int  RunAutostopAt() const { return m_run.autostop_at; }
@@ -115,6 +163,7 @@ class OvmsVehicleVWeGolfSovs : public OvmsVehicleVWeGolf {
 
     static int Now();                         // monotonic seconds
     static int CfgInt(const char* key, int def, int lo, int hi);
+    static bool CfgBool(const char* key, bool def);
 
     // --- command in flight ---
     struct Cmd {
@@ -150,6 +199,49 @@ class OvmsVehicleVWeGolfSovs : public OvmsVehicleVWeGolf {
     void RunTick(int now);
     void PublishEnd(int now, time_t wall);
     void PublishSettings();
+
+    // --- extras (sovs_extras.cpp) ---
+    void ExtrasInit();
+    void ExtrasTick(int now);
+    void CheckReminders(int now);
+    void PublishLocalTime(time_t wall);
+    float m_soe = 0.0F;               // energy left (kWh), from 0x5CA
+    float m_cap_est = 0.0F;           // smoothed full-capacity estimate (kWh)
+    float m_cap_saved = 0.0F;
+    int   m_cap_saved_at = -SOVS_CAP_SAVE_SECS;
+    bool  m_chg_active = false;       // v.c.kwh: energy added in this charge
+    float m_chg_soe_start = 0.0F;
+    float m_chg_kwh = 0.0F;
+    int   m_warn_unlock_since = 0;
+    bool  m_warn_unlock_sent = false;
+    int   m_warn_plug_since = 0;
+    bool  m_warn_plug_sent = false;
+    bool  m_plan_paused = false;      // the charge plan is holding the charge back
+    int   m_clock_last_min = -1;
+    OvmsMetricFloat*  m_ms_b_energy = nullptr;    // xvg.b.energy (kWh left)
+    OvmsMetricFloat*  m_ms_b_capacity = nullptr;  // xvg.b.capacity (kWh, estimated full)
+    OvmsMetricFloat*  m_ms_b_12v = nullptr;       // xvg.b.12v (V, the car's own reading)
+    OvmsMetricString* m_ms_localtime = nullptr;   // xvg.m.localtime
+
+    // --- automatic features (sovs_auto.cpp) ---
+    void AutoInit();
+    void PublishAutoSettings();
+    bool StopRuleApplies(time_t wall, float lat, float lon, bool gps, const char** why);
+    void KeepWarmTick(int now, time_t wall);
+    void PlanTick(int now, time_t wall);
+    bool        m_stop_prev_on = false;
+    int         m_stop_on_at = -1;
+    int         m_stop_off_at = 0;
+    bool        m_stop_armed = false;
+    bool        m_stop_manual = false;
+    int         m_stop_manual_at = 0;
+    std::string m_stop_req_seen;
+    bool        m_plan_prev_plugged = false;
+    int         m_plan_desired = -1;      // -1 no plan, 0 pause, 1 charge
+    int         m_plan_attempts = 0;
+    int         m_plan_attempt_at = 0;
+    OvmsMetricString* m_ms_cc_stop = nullptr;   // xvg.cc.stop "<on>|<dur>|<windows>|<places>"
+    OvmsMetricString* m_ms_c_plan = nullptr;    // xvg.c.plan none | charge | pause
 
     // --- wake budget ---
     int m_wake_log[SOVS_WAKE_LOG_SIZE] = {};

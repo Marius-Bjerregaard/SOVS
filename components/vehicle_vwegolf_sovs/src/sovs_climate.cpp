@@ -156,4 +156,5 @@ void OvmsVehicleVWeGolfSovs::PublishSettings() {
     snprintf(buf, sizeof(buf), "%d|%d", CfgInt("cc_dur_timer", 0, 0, SOVS_CC_DUR_MAX_MIN),
              CfgInt("cc_dur_manual", 0, 0, SOVS_CC_DUR_MAX_MIN));
     if (m_ms_cc_duration->AsString() != buf) m_ms_cc_duration->SetValue(buf);
+    PublishAutoSettings();
 }

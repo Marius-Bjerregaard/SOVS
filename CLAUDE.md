@@ -13,6 +13,12 @@ Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
 - The SOVS layer is the vehicle type `VWEGS`, a class inheriting from upstream's
   `OvmsVehicleVWeGolf`, in `components/vehicle_vwegolf_sovs/`. Every feature
   group has host tests (`./test.sh`).
+- **This board needs `VWEGS`, not `VWEG`.** Official `VWEG` talks to the comfort
+  bus as `can3` (second MCP2515), which the T-Call does not have: the comfort bus
+  is on `can1`. `SovsKcanAlias` (sovs_extras.cpp) makes the name `can3` resolve
+  to `can1` before the official class is constructed (config `xvg kcan_bus`,
+  default 1). The MCP2515 driver is switched off in `config/sdkconfig`, so no
+  other `can3` exists. Plain `VWEG` on this board sees nothing from the car.
 - Config instead of code: `config/sdkconfig`, `config/partitions4M.csv`,
   `config/config.txt`.
 - Charge current: do not add or write values other than upstream's 5/10/13/32 A

@@ -14,9 +14,13 @@ SRC := $(UP)/tests/mock/mock_ovms.cpp \
        $(UP)/src/egolf/battery_control.cpp \
        ../src/vehicle_vwegolf_sovs.cpp \
        ../src/sovs_climate.cpp \
+       ../src/sovs_extras.cpp \
+       ../src/sovs_auto.cpp \
        test_main.cpp \
        test_commands.cpp \
-       test_climate_run.cpp
+       test_climate_run.cpp \
+       test_extras.cpp \
+       test_auto.cpp
 
 all: test
 
