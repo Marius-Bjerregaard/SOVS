@@ -157,7 +157,10 @@ void OvmsVehicleVWeGolfSovs::CmdResult(const char* result, const char* reason) {
         case OP_CLIMATE: SetCmdResult("climate", m_cmd.on ? "on" : "off", result, reason); break;
         case OP_CHARGE:  SetCmdResult("charge", m_cmd.on ? "on" : "off", result, reason); break;
         case OP_CLIMIT:
-            snprintf(amps, sizeof(amps), "%d", m_cmd.amps);
+            // "Max" is reported as the current that was asked for (16, not 32).
+            snprintf(amps, sizeof(amps), "%d",
+                     (m_cmd.amps == SOVS_CLIMIT_MAX_RAW && m_climit_req > 13 &&
+                      m_climit_req < SOVS_CLIMIT_MAX_RAW) ? m_climit_req : m_cmd.amps);
             SetCmdResult("climit", amps, result, reason);
             break;
         case OP_WAKEUP:  SetCmdResult("wakeup", "on", result, reason); break;
@@ -338,13 +341,18 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::CommandSetChargeCurrent(u
         return Fail;
     }
     WakeNote();
-    // Which values are allowed is the official module's decision (it snaps to a
-    // step the car accepts). This layer never writes a current itself.
-    if (OvmsVehicleVWeGolf::CommandSetChargeCurrent(limit) != Success) {
+    // Which values are allowed is the official module's decision: the car only
+    // takes 5, 10, 13 and "Max" (sent as 32), and with "Max" it charges with
+    // what its on-board charger can do, 16 A on this car. A request above 13 A
+    // therefore means "Max"; the official code alone would round 16 down to 13.
+    // This layer never writes a value of its own.
+    uint16_t send = (limit > 13) ? SOVS_CLIMIT_MAX_RAW : limit;
+    if (OvmsVehicleVWeGolf::CommandSetChargeCurrent(send) != Success) {
         SetCmdResult("climit", amps, "failed", "");
         return Fail;
     }
-    CmdBegin(OP_CLIMIT, true, (int)limit, MANUAL);
+    m_climit_req = (int)limit;
+    CmdBegin(OP_CLIMIT, true, (int)send, MANUAL);
     return Success;
 }
 

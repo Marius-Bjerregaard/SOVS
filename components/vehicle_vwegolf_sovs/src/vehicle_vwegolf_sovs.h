@@ -48,6 +48,10 @@
 #define SOVS_WAKE_LOG_SIZE        96
 #define SOVS_WAKE_REPORT_S        600   // "refused:wakelimit" at most this often per op
 
+// --- Charge current ------------------------------------------------------------
+// The car's "Max" setting as the official module writes it. Never anything higher.
+#define SOVS_CLIMIT_MAX_RAW       32
+
 // --- Climate run -------------------------------------------------------------
 #define SOVS_CC_DUR_MAX_MIN       60    // max auto-stop duration (min)
 #define SOVS_CC_CARRUN_DEF        10    // the car's own remote-climate run time (min); xvg cc_carrun
@@ -255,6 +259,7 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     OvmsMetricString* m_ms_cc_end = nullptr;       // xvg.cc.end (UTC epoch s, "0" = none)
     OvmsMetricString* m_ms_cc_duration = nullptr;  // xvg.cc.duration "<timer>|<manual>" (min)
     unsigned m_cmd_seq = 0;
+    int      m_climit_req = 0;         // amps asked for by the last charge-current command
     long     m_cc_end_epoch = 0;
     bool     m_hvac_last = false;
     int      m_settings_tick = 0;

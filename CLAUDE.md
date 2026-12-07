@@ -21,10 +21,13 @@ Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
   other `can3` exists. Plain `VWEG` on this board sees nothing from the car.
 - Config instead of code: `config/sdkconfig`, `config/partitions4M.csv`,
   `config/config.txt`.
-- Charge current: do not add or write values other than upstream's 5/10/13/32 A
-  until 16 A has been verified on the car (`xvg charge profile list` showing
-  MaxA 16 after picking 16 A in the infotainment). A raw value above 32 can
-  break charging until a dealer visit.
+- Charge current: the options are 5, 10, 13 and 16 A, 16 A being the maximum
+  (Marius, 2026-12-07). The car only stores 5/10/13 and "Max", which upstream
+  writes as 32; with "Max" the on-board charger gives its own limit, 16 A on
+  this car. The layer sends a request above 13 A as upstream's 32 and reports
+  it back as 16. Never write a raw value other than upstream's 5/10/13/32: a
+  value above 32 can break charging until a dealer visit, and a raw 16 is
+  rejected by the car (upstream's on-car note in `egolf/battery_control.h`).
 - OTA: the OTA component is compiled in only because official master does not
   compile without it. The partition table has no OTA slots; never run
   `ota partitions ...` or OTA flashing on this module.

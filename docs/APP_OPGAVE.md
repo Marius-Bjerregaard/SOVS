@@ -53,17 +53,23 @@ Firmwaren sender nu kun disse årsager:
   `noprofile`, `unconfirmed`. Lad teksterne blive (gammel firmware), men ingen
   logik må afhænge af dem.
 - `climit`: `<target>` i det endelige svar er den værdi, bilen faktisk tog
-  (fx bedt om 16, svar `climit:13:ok`). Vis den værdi.
+  (fx bedt om 8, svar `climit:10:ok`). Vis den værdi.
 
 ## 3. Ladestrøm
 
-Officiel OVMS tillader kun **5, 10, 13 og 32 A** (32 = maks). Andre værdier
-rundes til nærmeste (16 bliver til 13).
+Mulighederne er **5, 10, 13 og 16 A**, og 16 A er maks (bilens lader kan ikke
+mere). Behold `presets = [5, 10, 13, 16]` og send `charge current <A>` som i dag.
 
-- iOS `ContentView+Sheets.swift`: `presets` ændres fra `[5, 10, 13, 16]` til
-  `[5, 10, 13, 32]`, og 32 vises som "Maks" / "Max".
-- macOS: samme ændring, hvor ladestrøm kan vælges.
-- 16 A må **ikke** tilføjes igen, før Marius udtrykkeligt siger det.
+Det nye er, hvordan 16 A ser ud på vej tilbage: bilen kender kun 5, 10, 13 og
+"Maks", og "Maks" hedder 32 i bilens egne data.
+
+- `xvg/v/cmd/result` svarer `climit:16:ok` (firmwaren oversætter selv).
+- **`v/c/climit` viser 32, når bilen står på 16 A.** Alle steder, der viser eller
+  sammenligner `v/c/climit` (iOS `ContentView+Sheets.swift`, `OVMSManager`,
+  macOS `CarManager.swift`, widgets), skal regne alt over 16 som 16:
+  `min(climit, 16)`. Ellers står der "32 A", og 16-knappen bliver aldrig markeret.
+- Vis aldrig "32 A" og tilbyd ikke 32 som valg.
+- Andre værdier rundes af bilen til nærmeste trin (fx 8 bliver til 10).
 
 ## 4. Afgangstimere: nu bilens egne (største ændring)
 
@@ -86,7 +92,7 @@ Firmwarens to egne timere er **fjernet**. Bilen har selv 3 afgangstimere og
 | `xvg charge timer enable <1-3>` / `disable <1-3>` | Tænd/sluk en timer |
 | `xvg charge timer clear <1-3>` | Nulstil en timer |
 | `xvg charge profile list` | Læser profilerne (0 = bilens generelle "Optionen", 1-3 = ladesteder) |
-| `xvg charge profile set <1-3> flags <charge|climate|both> soc <0-100> current <5|10|13|32>` | Ændrer et ladested (felterne kan sendes enkeltvis) |
+| `xvg charge profile set <1-3> flags <charge|climate|both> soc <0-100> current <5|10|13|32>` (her er 32 = 16 A/maks; vis det som 16) | Ændrer et ladested (felterne kan sendes enkeltvis) |
 
 `<dage>`: `daily`, `mon-fri`, `weekends` eller liste som `mon,wed,fri`.
 
@@ -268,7 +274,7 @@ alle `cc_timer_*` og `cc_timer2_*` undtagen `cc_timer_minsoc`, `chg_socstop`,
 1. Appen bygger, og eksisterende tests er grønne.
 2. Ingen kode læser eller skriver noget fra punkt 8 eller 11.
 3. Timer-siden viser bilens 3 timere og kan sætte, tænde, slukke og nulstille dem.
-4. Ladestrøm tilbyder 5, 10, 13 og Maks.
+4. Ladestrøm tilbyder 5, 10, 13 og 16 A, og 16 A vises som valgt, når `v/c/climit` er 32.
 5. Temperatur og forrude sættes med `xvg charge profile set 0 ...`.
 6. Notifikationer med de nye undertyper vises med rigtig titel.
 7. "Flash modul" kan hente en release fra det private repo med token.

@@ -100,10 +100,24 @@ static void test_climit() {
     c.tick();
     CHECK(c.result() == "climit:10:ok", "ok when v.c.climit shows the value");
     // The official controller snaps to a step the car accepts: report what it became.
-    c.v->CommandSetChargeCurrent(16);
+    c.v->CommandSetChargeCurrent(11);
     StandardMetrics.ms_v_charge_climit->SetValue(13);
     c.tick();
     CHECK(c.result() == "climit:13:ok", "a snapped value is reported as the value the car took");
+    // 16 A is the car's "Max" setting (sent as 32, the charger itself gives 16 A).
+    c.tick(60);
+    CHECK(c.v->CommandSetChargeCurrent(16) == Success, "16 A accepted");
+    CHECK(c.result() == "climit:16:busy", "16 A: busy shown as 16");
+    c.tick(2);
+    StandardMetrics.ms_v_charge_climit->SetValue(32);
+    c.tick();
+    CHECK(c.result() == "climit:16:ok", "16 A: ok when the car is on Max, shown as 16");
+    c.tick(60);
+    c.v->CommandSetChargeCurrent(13);
+    c.tick(2);
+    StandardMetrics.ms_v_charge_climit->SetValue(13);
+    c.tick();
+    CHECK(c.result() == "climit:13:ok", "back to 13 A");
 }
 
 static void test_seq_increments() {
