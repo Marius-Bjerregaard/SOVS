@@ -209,6 +209,10 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     void ExtrasTick(int now);
     void CheckReminders(int now);
     void PublishLocalTime(time_t wall);
+    void LockFromDoors(const CAN_frame_t* p_frame);
+    bool    m_lock_mode_sent = false; // 0x583 d[7] carries a locking mode (not on this car)
+    uint8_t m_lock_seen = 0;          // bit 0: 0x583, bit 1: 0x3D0, bit 2: 0x3D1 received
+    OvmsMetricBool* m_ms_door_lock[4] = {};       // the official xvg.v.d.lock.fl|fr|rl|rr
     float m_soe = 0.0F;               // energy left (kWh), from 0x5CA
     float m_cap_est = 0.0F;           // smoothed full-capacity estimate (kWh)
     float m_cap_saved = 0.0F;

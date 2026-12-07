@@ -84,6 +84,38 @@ void test_extras() {
         CHECK(g_metrics.strings["xvg.m.localtime"].rfind("2025-12-0", 0) == 0, "local time published");
     }
 
+    // Frames from this car (DUMP/låsning.txt, oplåsning.txt): 0x583 d[7] is 0x00
+    // locked and unlocked alike, so the official code never sets v.e.locked.
+    printf("\n== extras: locked without a locking mode in 0x583 ==\n");
+    {
+        Car c;
+        auto locked = [] { return StandardMetrics.ms_v_env_locked->AsBool(); };
+        frame(c, 0x583, {0x00, 0x00, 0x0A, 0x00, 0x00, 0x04, 0x54, 0x00});  // fob lock
+        CHECK(!locked(), "front doors not seen yet: not set");
+        frame(c, 0x3D0, {0x02, 0x00, 0x00, 0xC1, 0x80, 0x00, 0x00, 0x00});
+        CHECK(!locked(), "passenger's door not seen yet: not set");
+        frame(c, 0x3D1, {0x02, 0x00, 0x00, 0xC1, 0x80, 0x00, 0x00, 0x00});
+        CHECK(locked(), "no mode, all four doors locked: locked");
+        frame(c, 0x3D0, {0x00, 0x00, 0x00, 0xC1, 0x80, 0x00, 0x00, 0x00});
+        CHECK(!locked(), "driver's door unlocked: unlocked");
+        frame(c, 0x3D0, {0x02, 0x00, 0x00, 0xC1, 0x80, 0x00, 0x00, 0x00});
+        CHECK(locked(), "locked again");
+        frame(c, 0x583, {0x00, 0x00, 0x80, 0x00, 0x00, 0x04, 0x40, 0x00});  // unlocked
+        CHECK(!locked(), "rear doors unlocked: unlocked");
+    }
+    {
+        Car c;
+        auto locked = [] { return StandardMetrics.ms_v_env_locked->AsBool(); };
+        frame(c, 0x3D0, {0x02, 0x00, 0x00, 0xC1, 0x80, 0x00, 0x10, 0x00});
+        frame(c, 0x3D1, {0x02, 0x00, 0x01, 0xC1, 0x80, 0x00, 0x00, 0x30});
+        frame(c, 0x583, {0x00, 0x00, 0x40, 0x00, 0x00, 0x08, 0x57, 0x40});  // mode: unlocked
+        CHECK(!locked(), "a car that sends the mode: the official value stands");
+        frame(c, 0x583, {0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x57, 0x00});
+        CHECK(!locked(), "and a later frame without a mode does not override it");
+        frame(c, 0x583, {0x00, 0x00, 0x0A, 0x00, 0x00, 0x08, 0x57, 0x80});  // mode: locked
+        CHECK(locked(), "mode locked, all doors locked: locked");
+    }
+
     printf("\n== reminders ==\n");
     {
         Car c;

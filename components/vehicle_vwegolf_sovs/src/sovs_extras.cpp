@@ -8,6 +8,7 @@
 ;        energy content (0x5CA),
 ;      * xvg.b.12v / v.b.12v.current from the car's DC/DC frame (0x3B1),
 ;      * v.e.handbrake from 0x3DC,
+;      * v.e.locked from the door locks when 0x583 has no locking mode (this car),
 ;      * xvg.m.localtime (the module's clock, for the app),
 ;      * reminders: car left unlocked, cable in but not charging.
 ;    The official decoder always runs first and is left as it is.
@@ -85,6 +86,11 @@ void OvmsVehicleVWeGolfSovs::ExtrasInit() {
     m_ms_b_capacity = InitFloat("xvg.b.capacity");
     m_ms_b_12v      = InitFloat("xvg.b.12v");
     m_ms_localtime  = MyMetrics.InitString("xvg.m.localtime", SM_STALE_NONE, "");
+    // The official module's own door lock metrics (see LockFromDoors).
+    static const char* const door_lock[4] = {"xvg.v.d.lock.fl", "xvg.v.d.lock.fr",
+                                             "xvg.v.d.lock.rl", "xvg.v.d.lock.rr"};
+    for (int i = 0; i < 4; i++)
+        m_ms_door_lock[i] = MyMetrics.InitBool(door_lock[i], SM_STALE_HIGH, false);
 
     // Capacity estimate saved by an earlier run (Wh).
     int wh = MyConfig.GetParamValueInt("xvg", "cap_est", 0);
@@ -137,9 +143,39 @@ void OvmsVehicleVWeGolfSovs::IncomingFrameCan3(CAN_frame_t* p_frame) {
             SOVS_STD_SET(ms_v_env_handbrake, epb == 1);
             break;
         }
+        case 0x583:  // central locking: locking mode (not on this car), rear door locks
+        case 0x3D0:  // driver's door lock
+        case 0x3D1:  // passenger's door lock
+            LockFromDoors(p_frame);
+            break;
         default:
             break;
     }
+}
+
+// v.e.locked on a car whose 0x583 carries no locking mode. The official code
+// needs the mode in d[7] bits 7:6 (0x80 locked / 0x40 unlocked) and every
+// door's own lock bit. This car (2016) sends d[7] = 0x00 locked and unlocked
+// alike (captures 2026-05; on the module 2026-12-07: all four xvg.v.d.lock.*
+// "yes", v.e.locked "no"), so the official code never sets v.e.locked at all.
+// As long as no frame has carried a mode, the four door lock bits, decoded by
+// the official code just before, decide. Once a mode is seen the official
+// value stands. Nothing is set before 0x583 and both front doors have reported
+// (after a module start their lock metrics are still the default "no").
+void OvmsVehicleVWeGolfSovs::LockFromDoors(const CAN_frame_t* p_frame) {
+    if (p_frame->MsgID == 0x583) {
+        uint8_t mode = p_frame->data.u8[7] & 0xC0;
+        if (mode == 0x80 || mode == 0x40) m_lock_mode_sent = true;
+        m_lock_seen |= 0x1;
+    } else {
+        if (p_frame->FIR.B.DLC < 5) return;   // as the official decoder
+        m_lock_seen |= (p_frame->MsgID == 0x3D0) ? 0x2 : 0x4;
+    }
+    if (m_lock_mode_sent || m_lock_seen != 0x7) return;
+    bool locked = true;
+    for (OvmsMetricBool* door : m_ms_door_lock)
+        locked = locked && door->AsBool();
+    StandardMetrics.ms_v_env_locked->SetValue(locked);
 }
 
 // ---------------------------------------------------------------------------
