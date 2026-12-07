@@ -1,4 +1,4 @@
-# SOVS-firmware — repo notes
+# SOVS-firmware — repo notes (GitHub: Marius-Bjerregaard/SOVS, private)
 
 Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
 
@@ -36,7 +36,7 @@ Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
 - Push/MQTT server: LXC `ovmsv2` (OVMS v3 server + `PushAPNSv2.pm`).
 - Build/flash server: Docker image `ovms-buildflash` in LXC `dockge`
   (`tools/buildflash/`).
-- Legacy firmware: `../OVMS3` (GitHub `SOVS`, Gitea `OVMS3-sovs`), tag
+- Legacy firmware: `../OVMS3` (GitHub `SOVS-legacy`, archived; Gitea `OVMS3-sovs`), tag
   `sovs-legacy-2026-12`. Reference only.
 
 ## Local test build on the Mac (no Docker)

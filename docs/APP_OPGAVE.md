@@ -7,7 +7,7 @@ i `/Users/marius/Desktop/Apps/Apps/SOVS`.
 ## Baggrund
 
 Modulets firmware er skiftet fra Marius' egen fork (`OVMS3`) til **officiel OVMS**
-med et tyndt ekstra lag ovenpå (repo `Marius-Bjerregaard/SOVS-firmware`, privat,
+med et tyndt ekstra lag ovenpå (repo `Marius-Bjerregaard/SOVS`, privat,
 køretøjstype `VWEGS`). Officiel OVMS styrer nu klima, ladning, ladestrøm, bilens
 egne afgangstimere og ladeprofiler. Laget tilføjer kun det, officiel OVMS ikke
 har. Derfor er nogle metrics, config-nøgler og notifikationsnavne ændret.
@@ -243,7 +243,7 @@ alle `cc_timer_*` og `cc_timer2_*` undtagen `cc_timer_minsoc`, `chg_socstop`,
 ## 12. macOS: "Flash modul"
 
 - Standard-repo i `FlasherModel.swift` (`flasherRepo`) sættes til
-  `Marius-Bjerregaard/SOVS-firmware`, når der ikke er gemt noget.
+  `Marius-Bjerregaard/SOVS`, når der ikke er gemt noget.
 - Repoet er **privat**: der skal bruges et GitHub-token (fine-grained, kun
   læseadgang til "Contents" på det ene repo). Feltet findes allerede (`token`).
   Gem det i nøgleringen, ikke i UserDefaults, og vis en tydelig fejl ved 401/404
@@ -260,7 +260,7 @@ alle `cc_timer_*` og `cc_timer2_*` undtagen `cc_timer_minsoc`, `chg_socstop`,
 - Opdater `MQTT_TOPICS.md` med punkt 1, 8 og 9.
 - Opdater `CLAUDE.md` (iOS-repo): firmwaren ligger nu i
   `/Users/marius/Desktop/Apps/Backend/SOVS/SOVS-firmware` (GitHub
-  `Marius-Bjerregaard/SOVS-firmware`), bygges af GitHub Actions og flashes med
+  `Marius-Bjerregaard/SOVS`), bygges af GitHub Actions og flashes med
   macOS-appen. Build-siden på `dockge` og Gitea bruges ikke længere.
 
 ## Færdig, når
