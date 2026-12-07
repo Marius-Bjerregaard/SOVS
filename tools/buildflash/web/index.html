@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OVMS e-Golf — Build &amp; Flash</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 920px; }
+    h1 { font-size: 1.3rem; }
+    h2 { font-size: 1rem; margin: 1.6rem 0 .4rem; }
+    .bar { display: flex; gap: .75rem; align-items: center; margin: .6rem 0; flex-wrap: wrap; }
+    button { font-size: 1rem; padding: .6rem 1.1rem; cursor: pointer; }
+    .primary button { font-weight: 700; }
+    #status { font-weight: 600; }
+    pre { background:#111; color:#0f0; padding:1rem; border-radius:8px;
+          height:50vh; overflow:auto; white-space:pre-wrap; font-size:.85rem; }
+    .note { color:#555; font-size:.85rem; }
+    .ok { color:#137333; }
+    .danger { background:#fff4f4; border:1px solid #e0b4b4; border-radius:8px;
+              padding:.8rem 1rem; margin-top:.6rem; }
+    .danger summary { cursor:pointer; font-weight:600; color:#a32020; }
+    .danger .warn { color:#a32020; font-weight:600; }
+    ol { padding-left: 1.2rem; }
+  </style>
+</head>
+<body>
+  <h1>OVMS e-Golf — Build &amp; Flash</h1>
+  <p class="note">Sæt OVMS-modulet i <b>denne</b> computers USB før du flasher.</p>
+
+  <div id="buildinfo" class="note" style="line-height:1.6"></div>
+
+  <h2>1 · Byg firmware</h2>
+  <div class="bar">
+    <button id="build">▶ Build</button>
+    <button id="sync">🔄 Sync (hent fra Gitea)</button>
+    <span id="status"></span>
+  </div>
+  <p class="note">
+    <b>Build</b> henter seneste kode fra Gitea og bygger firmwaren (et par minutter).
+    <b>Sync</b> henter <b>kun</b> seneste kode (ingen build) — kør den inde fra
+    containeren for at opdatere web-UI/kode efter et push uden at recompile.
+  </p>
+
+  <h2>2 · Flash til modulet</h2>
+  <div class="bar primary">
+    <select id="fw-sel" title="Vælg build der skal flashes"></select>
+    <select id="fw-baud" title="Flash-hastighed (sænk hvis flash fejler)">
+      <option value="460800">460800 baud (hurtig)</option>
+      <option value="921600">921600 baud (ustabil på dette board)</option>
+      <option value="115200">115200 baud (langsom, sikker)</option>
+    </select>
+    <button id="flash-app">🔄 Opdatér firmware (behold al config)</button>
+    <span id="flash-status"></span>
+  </div>
+  <p class="note ok">
+    ✅ <b>Anbefalet til normale opdateringer.</b> Skriver <b>kun</b> selve firmwaren
+    (<code>ovms3.bin</code> @ <code>0x10000</code>) og rører <b>aldrig</b> partitionstabel,
+    NVS eller <code>/store</code> — så WiFi, modem, server og vehicle-id <b>bevares</b>.
+    Der er <b>ingen “Erase device”-dialog</b> her: denne knap kører esptool-js direkte
+    med <code>eraseAll:false</code>, så der slettes <b>aldrig</b>. Kræver Chrome/Edge
+    (WebSerial) over HTTPS eller localhost.
+  </p>
+
+  <details class="danger">
+    <summary>⚠️ Avanceret: Full flash (kun ved allerførste installation)</summary>
+    <p class="warn">
+      Skriver bootloader + partitionstabel + app. Brug <b>kun</b> denne ved første
+      ibrugtagning af et nyt/blankt modul, eller hvis partitionslayoutet er ændret.
+    </p>
+    <p class="warn">
+      Den omskriver partitionstabellen, og firmwaren reformaterer derefter
+      <code>/store</code> hvis den ikke kan mountes rent — det <b>sletter al config</b>
+      (WiFi, modem, server, vehicle-id). Sæt <b>aldrig</b> flueben i “Erase device”.
+    </p>
+    <div class="bar">
+      <esp-web-install-button manifest="/manifest.json">
+        <button slot="activate">⚡ Full flash</button>
+        <span slot="unsupported">Kræver Chrome/Edge over HTTPS.</span>
+        <span slot="not-allowed">Åbn siden over HTTPS (eller localhost).</span>
+      </esp-web-install-button>
+    </div>
+  </details>
+
+  <h2>Hent seneste build</h2>
+  <p class="note">Henter den senest byggede <code>ovms3.bin</code> fra serveren —
+    <b>uden</b> at bygge igen. Filen opdateres kun når nogen trykker “Build”.</p>
+  <div class="bar primary">
+    <button id="dl-app">⬇️ Hent seneste build (ovms3.bin)</button>
+    <span id="dl-status" class="note"></span>
+  </div>
+  <p class="note">Til fuld offline-flash skal du også bruge
+    <a href="/firmware/bootloader.bin" download="bootloader.bin">bootloader.bin</a> (0x1000) og
+    <a href="/firmware/partitions.bin" download="partitions.bin">partitions.bin</a> (0x8000).</p>
+
+  <h2>Seriel log (USB)</h2>
+  <p class="note">Åbn OVMS-konsollen direkte over USB (115200 baud): boot-log og
+    kommando-shell. Loggen lukkes automatisk hvis du starter et flash (samme port).</p>
+  <div class="bar">
+    <button id="mon-open">🖥️ Åbn log</button>
+    <button id="mon-close" disabled>⏹ Luk</button>
+    <span id="mon-status" class="note"></span>
+  </div>
+  <div class="bar">
+    <input id="mon-cmd" type="text" disabled
+           placeholder="Skriv en kommando (fx ? eller stat) og tryk Enter"
+           style="flex:1; min-width:18rem; padding:.5rem; font-family:monospace;">
+  </div>
+  <pre id="mon-log"></pre>
+
+  <h2>Build-log</h2>
+  <pre id="log"></pre>
+  <script>
+    const log = document.getElementById('log');
+    const status = document.getElementById('status');
+    const buildBtn = document.getElementById('build');
+    const syncBtn = document.getElementById('sync');
+
+    // Drive an SSE endpoint (build or sync): stream lines into the log and flip
+    // the status text on the final "__DONE__ exit=N" marker.
+    function runStream(url, busyMsg, okMsg, failMsg) {
+      log.textContent = ''; status.textContent = busyMsg;
+      buildBtn.disabled = syncBtn.disabled = true;
+      const es = new EventSource(url);
+      const finish = () => { es.close(); buildBtn.disabled = syncBtn.disabled = false;
+                             if (window.__refreshFlashCheck) window.__refreshFlashCheck(); };
+      // A failure is shown as a pop-up (not only the small status text), with
+      // the most relevant log lines, so a failed build can't go unnoticed.
+      const what = url.includes('/build/') ? 'Build' : 'Sync';
+      let done = false;
+      const popup = (title) => {
+        const lines = log.textContent.trimEnd().split('\n');
+        const errs = lines.filter(l => /error|fejl|fail|\*\*\*/i.test(l)).slice(-8);
+        const tail = (errs.length ? errs : lines.slice(-10)).join('\n');
+        setTimeout(() => alert('❌ ' + title + '\n\n' + tail.slice(-1500) +
+          (what === 'Build' ? '\n\nDen gamle ovms3.bin er IKKE opdateret — flash er spærret til en build lykkes.' : '')), 50);
+      };
+      es.onmessage = (e) => {
+        if (e.data.startsWith('__DONE__')) {
+          done = true;
+          const ok = e.data.includes('exit=0');
+          status.textContent = ok ? okMsg : failMsg;
+          finish();
+          if (!ok) popup(what + ' fejlede (' + e.data.replace('__DONE__ ', '') + ')');
+          return;
+        }
+        if (e.data.startsWith('__ERROR__')) {
+          done = true;
+          status.textContent = 'Fejl: ' + e.data.slice(9); finish();
+          popup(what + ' fejlede: ' + e.data.slice(9)); return;
+        }
+        log.textContent += e.data + '\n';
+        log.scrollTop = log.scrollHeight;
+      };
+      es.onerror = () => {
+        if (done) return;
+        done = true;
+        status.textContent = 'Forbindelse tabt'; finish();
+        popup('Forbindelsen til serveren blev tabt under ' + what.toLowerCase() +
+              ' — ' + what.toLowerCase() + ' er sandsynligvis afbrudt. Prøv igen.');
+      };
+    }
+
+    // Before building: warn if exactly this commit is already built, or if the
+    // server checkout is behind Gitea (then you'd build an old version).
+    buildBtn.onclick = async () => {
+      try {
+        const r = await fetch('/api/build/check', { cache: 'no-store' });
+        const c = await r.json();
+        const sh = (h) => (h || '?').slice(0, 9);
+        if (!c.will_pull && c.remote && c.head && c.remote !== c.head) {
+          if (!confirm('Serveren har ikke den nyeste kode.\n\n' +
+                       'Checkout: ' + sh(c.head) + '\nGitea:    ' + sh(c.remote) +
+                       '\n\nTryk "Annuller" og brug Sync først, eller OK for at bygge den gamle version.'))
+            return;
+        }
+        if (c.already_built) {
+          if (!confirm('Commit ' + sh(c.target) + ' er allerede bygget' +
+                       (c.subject ? ':\n"' + c.subject + '"' : '') +
+                       '\n\novms3.bin ligger klar — du kan flashe den direkte.\nByg igen alligevel?'))
+            return;
+        }
+      } catch (e) { /* check failed: just build */ }
+      runStream('/api/build/stream', 'Bygger…',
+      'Build OK ✅ — klik “Opdatér firmware”', 'Build FEJLEDE ❌ (se log)');
+    };
+    syncBtn.onclick = () => runStream('/api/sync/stream', 'Synker fra Gitea…',
+      'Sync OK ✅ — hard-reload (Cmd-Shift-R) for ny web-UI', 'Sync FEJLEDE ❌ (se log)');
+
+    // Hent seneste build (ovms3.bin) uden at bygge igen. Bruger fetch så vi kan
+    // vise en pæn besked hvis der ingen build er, i stedet for at navigere væk.
+    document.getElementById('dl-app').onclick = async () => {
+      const s = document.getElementById('dl-status');
+      s.textContent = 'Henter…';
+      try {
+        const r = await fetch('/firmware/ovms3.bin', { cache: 'no-store' });
+        if (!r.ok) { s.textContent = 'Ingen build endnu — tryk “Build”.'; return; }
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = Object.assign(document.createElement('a'),
+                                { href: url, download: 'ovms3.bin' });
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+        s.textContent = 'Hentet ✅ (' + (blob.size / 1048576).toFixed(1) + ' MB)';
+      } catch (e) { s.textContent = 'Fejl: ' + (e.message || e); }
+    };
+  </script>
+
+  <!-- App-only flash: drives esptool-js directly so it writes ONLY ovms3.bin
+       @ 0x10000 with eraseAll:false. No full-chip erase, no "Erase device"
+       dialog — partition table, NVS and /store (config) are never touched. -->
+  <script type="module">
+    // Use esptool-js' own pre-built browser bundle (named exports, ROM stub
+    // inlined as base64). Do NOT import from esm.sh/jsdelivr +esm here: those
+    // rewrite the dynamically-imported stub chunks and corrupt the base64, so
+    // flashing dies at "Uploading stub..." with an atob() decode error.
+    import { ESPLoader, Transport } from "https://unpkg.com/esptool-js@0.5.7/bundle.js";
+
+    const APP_OFFSET = 0x10000;        // app partition; bootloader/parts/nvs/store untouched
+    const FW_URL     = "/firmware/ovms3.bin";
+
+    const logEl = document.getElementById('log');
+    const fbtn  = document.getElementById('flash-app');
+    const setS  = (t) => { document.getElementById('flash-status').textContent = t; };
+    const append = (s) => { logEl.textContent += s; logEl.scrollTop = logEl.scrollHeight; };
+
+    // esptool-js wants a "binary string" (1 char == 1 byte), NOT a Uint8Array.
+    function bufToBinaryString(buf) {
+      const u8 = new Uint8Array(buf);
+      let out = "";
+      for (let i = 0; i < u8.length; i += 0x8000) {
+        out += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      }
+      return out;
+    }
+
+    const term = { clean() {}, writeLine(d) { append(d + "\n"); }, write(d) { append(d); } };
+
+    // ---- Build overview + flash guard ---------------------------------------
+    // requestPort() needs the click's user activation, so the server state is
+    // fetched AHEAD of time (on load, every 5 s, after build/sync) and checked
+    // synchronously at click time.
+    let binfo = null, flashArmed = false, selByUser = false;
+    const sh = (h) => (h || '?').slice(0, 8);
+    const tm = (iso) => { if (!iso) return '?'; const d = new Date(iso);
+      return isNaN(d) ? iso : d.toLocaleString('da-DK', { day: '2-digit', month: '2-digit',
+        hour: '2-digit', minute: '2-digit' }); };
+    const esc = (t) => String(t || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const sel = document.getElementById('fw-sel');
+    const baudSel = document.getElementById('fw-baud');
+    try { const b = localStorage.getItem('fwBaud2'); if (b) baudSel.value = b; } catch (e) {}
+    sel.addEventListener('change', () => { selByUser = true; flashArmed = false; });
+
+    function renderInfo() {
+      const el = document.getElementById('buildinfo');
+      const c = binfo;
+      if (!c) { el.textContent = 'Build-status: kan ikke hentes.'; return; }
+      const b = c.builds || [], lr = c.last_result;
+      const line = (label, html) => '<b>' + label + ':</b> ' + html + '<br>';
+      let h = '';
+      h += line('Synket kode', '<code>' + sh(c.head) + '</code> ' + esc(c.head_subject));
+      if (c.building)
+        h += line('🔨 Bygger nu', '<code>' + sh(c.building.commit) + '</code> ' +
+                  esc(c.building.subject) + ' (startet ' + tm(c.building.started) + ')');
+      else if (lr && !lr.ok)
+        h += line('❌ Seneste build fejlede', '<code>' + sh(lr.commit) + '</code> (' + tm(lr.at) + ')');
+      h += line('Seneste build', b[0] ? '<code>' + sh(b[0].commit) + '</code> ' + esc(b[0].subject) +
+                ' (' + tm(b[0].built_at) + ')' : '—');
+      h += line('Forrige build', b[1] ? '<code>' + sh(b[1].commit) + '</code> ' + esc(b[1].subject) +
+                ' (' + tm(b[1].built_at) + ')' : '—');
+      h += line('Flashet', c.flashed ? '<code>' + sh(c.flashed.commit) + '</code> (' + tm(c.flashed.at) + ')' : '—');
+      el.innerHTML = h;
+      // Dropdown: archived builds, newest first. Keep the user's choice.
+      const prev = sel.value;
+      sel.innerHTML = b.map((e, i) => '<option value="' + e.commit + '">' + sh(e.commit) + ' — ' +
+        tm(e.built_at) + ' — ' + esc((e.subject || '').slice(0, 50)) +
+        (e.commit === c.head ? ' (synket)' : '') +
+        (c.flashed && e.commit === c.flashed.commit ? ' (flashet)' : '') + '</option>').join('');
+      if (!b.length) sel.innerHTML = '<option value="">ingen builds endnu</option>';
+      if (selByUser && b.some(e => e.commit === prev)) sel.value = prev;
+      else { selByUser = false; if (b[0]) sel.value = b[0].commit; }
+    }
+    async function refreshBuilds() {
+      try { binfo = await (await fetch('/api/builds', { cache: 'no-store' })).json(); }
+      catch (e) { binfo = null; }
+      renderInfo();
+    }
+    window.__refreshFlashCheck = refreshBuilds;
+    refreshBuilds();
+    setInterval(refreshBuilds, 5000);
+
+    // Returns null if OK to flash, else {block: bool, msg: string}.
+    function flashProblem() {
+      const c = binfo, want = sel.value;
+      if (!c) return { block: true, msg: 'Kan ikke hente build-status fra serveren — genindlæs siden.' };
+      if (c.building) return { block: true,
+        msg: '⛔ Der bygges lige nu (' + sh(c.building.commit) + ') — vent til den er færdig.' };
+      const e = (c.builds || []).find(x => x.commit === want);
+      if (!e) return { block: true, msg: '⛔ Ingen build valgt / ingen builds endnu. Byg først.' };
+      if (want !== c.head) {
+        const why = (c.last_result && !c.last_result.ok && c.last_result.commit === c.head)
+          ? ' Seneste build af den synkede kode (' + sh(c.head) + ') FEJLEDE.' : '';
+        if (!selByUser) return { block: true,
+          msg: '⛔ Nyeste build er ' + sh(want) + ', men den synkede kode er ' + sh(c.head) + '.' + why +
+               ' Byg igen — eller vælg en ældre build i listen med vilje.' };
+        return { block: false, msg: '⚠️ Du flasher en ældre build (' + sh(want) +
+               '), ikke den synkede kode (' + sh(c.head) + '). Tryk igen for at fortsætte.' };
+      }
+      if (c.flashed && c.flashed.commit === want) return { block: false,
+        msg: '⚠️ ' + sh(want) + ' er allerede flashet (' + tm(c.flashed.at) + '). Tryk igen for at flashe den alligevel.' };
+      return null;
+    }
+    // Full flash (ESP Web Tools) uses the newest build: same hard blocks.
+    document.querySelector('esp-web-install-button')?.addEventListener('click', (ev) => {
+      const saved = sel.value, savedUser = selByUser;
+      if (binfo && binfo.builds && binfo.builds[0]) { sel.value = binfo.builds[0].commit; selByUser = false; }
+      const p = flashProblem();
+      sel.value = saved; selByUser = savedUser;
+      if (p && p.block) { ev.stopPropagation(); ev.preventDefault(); alert(p.msg); }
+    }, true);
+
+    fbtn.onclick = async () => {
+      const prob = flashProblem();
+      if (prob) {
+        if (prob.block) { setS(prob.msg); return; }
+        if (!flashArmed) {
+          flashArmed = true; setS(prob.msg);
+          fbtn.textContent = '⚠️ Flash alligevel';
+          setTimeout(() => { flashArmed = false; fbtn.textContent = '🔄 Opdatér firmware (behold al config)'; }, 10000);
+          return;
+        }
+      }
+      flashArmed = false; fbtn.textContent = '🔄 Opdatér firmware (behold al config)';
+      if (!('serial' in navigator)) {
+        setS('Kræver Chrome/Edge med WebSerial over HTTPS/localhost.'); return;
+      }
+      // Free the USB port if the serial log is open (only one holder allowed).
+      if (window.__closeSerialLog) { try { await window.__closeSerialLog(); } catch (e) {} }
+      fbtn.disabled = true;
+      try {
+        // requestPort() must run inside the click gesture — call it BEFORE any await.
+        setS('Vælg OVMS-porten…');
+        const port = await navigator.serial.requestPort();
+
+        setS('Henter ovms3.bin…');
+        const chosen = sel.value;
+        const resp = await fetch(FW_URL + '?commit=' + encodeURIComponent(chosen), { cache: "no-store" });
+        if (!resp.ok) { setS('Byg firmware først (ingen ovms3.bin).'); return; }
+        const fwCommit = resp.headers.get('X-Built-Commit') || '';
+        if (!fwCommit || fwCommit !== chosen) {
+          setS('⛔ Serveren returnerede ikke den valgte build — tryk Flash igen.');
+          await refreshBuilds(); return;
+        }
+        const data = bufToBinaryString(await resp.arrayBuffer());
+
+        const transport = new Transport(port, false);
+        // 921600 fails on this board's CH34x USB chip ("Packet content transfer
+        // stopped", 2026-10-12); 460800 works and is the default.
+        // Connect at 115200 (ROM bootloader), then esptool-js tells the flasher
+        // stub to switch to the chosen speed. Only the bootloader/stub is
+        // involved while flashing — the OVMS firmware's own settings don't matter.
+        const baud = parseInt(baudSel.value, 10) || 115200;
+        try { localStorage.setItem('fwBaud2', String(baud)); } catch (e) {}
+        const loader = new ESPLoader({
+          transport, baudrate: baud, romBaudrate: 115200, terminal: term,
+        });
+        append("Flash-hastighed: " + baud + " baud\n");
+
+        let ok = false;
+        try {
+          setS('Forbinder…');
+          const chip = await loader.main();
+          append("Forbundet til " + chip + "\n");
+          setS('Skriver app (config bevares)…');
+          await loader.writeFlash({
+            fileArray: [{ data, address: APP_OFFSET }],
+            flashSize: "keep", flashMode: "keep", flashFreq: "keep",
+            eraseAll: false, compress: true,            // <-- aldrig fuld-erase
+            reportProgress: (i, w, t) =>
+              setS('Skriver app… ' + Math.round((w / t) * 100) + '%'),
+          });
+          // Hard reset into the new firmware. loader.after() alone toggles only
+          // RTS; if DTR is still asserted the auto-reset circuit holds IO0 low
+          // and the chip stays in the bootloader (looks like "no reset").
+          // So: release DTR (IO0 high = normal boot), then pulse RTS (EN).
+          const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+          try {
+            await transport.setDTR(false);
+            await transport.setRTS(true);  await sleep(120);
+            await transport.setRTS(false); await sleep(50);
+            append("Reset sendt (DTR=0, RTS-puls).\n");
+          } catch (e) {
+            try { await loader.after(); } catch (e2) {}
+          }
+          ok = true;
+        } finally {
+          try { await transport.disconnect(); } catch (e) {}
+        }
+        if (ok) {
+          try { await fetch('/api/flash/done?commit=' + fwCommit, { cache: 'no-store' }); } catch (e) {}
+          await refreshBuilds();
+        }
+        setS(ok ? 'Opdateret ✅ til ' + sh(fwCommit) + ' — al config bevaret. Tjek med "ota status" (starter den ikke op, så tag USB/strøm ud og i igen).'
+                : 'Stoppet.');
+      } catch (e) {
+        const msg = (e && e.message) ? e.message : String(e);
+        setS('Fejl: ' + msg + (baudSel.value !== '115200' ? ' — prøv en lavere hastighed i listen.' : ''));
+        append("\nFEJL: " + msg + "\n");
+      } finally {
+        fbtn.disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>

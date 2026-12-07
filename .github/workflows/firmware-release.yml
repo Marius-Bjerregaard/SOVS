@@ -1,0 +1,92 @@
+# Builds the firmware (official OVMS submodule + SOVS config/components, OVMS's
+# own ESP-IDF 3.3, factory-only 4MB layout) and publishes it as a release that
+# the SOVS macOS app ("Flash modul") can download and flash over USB.
+#
+# Trigger:
+#   * push a tag  v*            -> normal release
+#   * "Run workflow" by hand    -> pre-release tagged dev-<short sha>
+#
+# Release assets (offsets MUST stay in sync with config/partitions4M.csv):
+#   bootloader.bin  @ 0x1000
+#   partitions.bin  @ 0x8000   (make names it partitions4M.bin; renamed here)
+#   ovms3.bin       @ 0x10000
+#   manifest.json   ESP Web Tools format + sha256 per file + flash_size
+
+name: Firmware release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Build image (OVMS ESP-IDF 3.3 + dos2unix)
+        run: docker build -t ovms-build tools/buildflash
+
+      - name: Unit tests + firmware build
+        run: |
+          docker run --rm -v "$PWD":/project -w /project ovms-build \
+            bash -lc './test.sh && ./make.sh defconfig && ./make.sh -j"$(nproc)"'
+
+      - name: Collect artifacts + manifest
+        id: dist
+        run: |
+          set -euo pipefail
+          B=ovms/vehicle/OVMS.V3/build
+          mkdir -p dist
+          cp "$B/bootloader/bootloader.bin" dist/bootloader.bin
+          # The partition table binary is named after the CSV (partitions4M.bin).
+          PT=$(ls "$B"/partitions*.bin | head -1)
+          cp "$PT" dist/partitions.bin
+          cp "$B/ovms3.bin" dist/ovms3.bin
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"; PRE=false
+          else
+            TAG="dev-$(git rev-parse --short HEAD)"; PRE=true
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+
+          python3 - "$TAG" <<'EOF'
+          import hashlib, json, sys
+          parts = [("bootloader.bin", 0x1000), ("partitions.bin", 0x8000), ("ovms3.bin", 0x10000)]
+          manifest = {
+              "name": "SOVS-firmware (OVMS3 e-Golf)",
+              "version": sys.argv[1],
+              "flash_size": "4MB",
+              "new_install_prompt_erase": False,
+              "builds": [{
+                  "chipFamily": "ESP32",
+                  "parts": [{"path": n, "offset": o,
+                             "sha256": hashlib.sha256(open("dist/" + n, "rb").read()).hexdigest()}
+                            for n, o in parts],
+              }],
+          }
+          json.dump(manifest, open("dist/manifest.json", "w"), indent=2)
+          EOF
+          ls -la dist
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.dist.outputs.tag }}
+          name: ${{ steps.dist.outputs.tag }}
+          prerelease: ${{ steps.dist.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            dist/bootloader.bin
+            dist/partitions.bin
+            dist/ovms3.bin
+            dist/manifest.json

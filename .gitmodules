@@ -1,0 +1,3 @@
+[submodule "ovms"]
+	path = ovms
+	url = https://github.com/openvehicles/Open-Vehicle-Monitoring-System-3.git

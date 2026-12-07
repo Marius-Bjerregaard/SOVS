@@ -1,0 +1,16 @@
+# SOVS module config — run once in the OVMS shell (web UI > Shell, or USB/SSH).
+# These replace code changes the legacy fork made; they live in /store and
+# survive an app-only flash ("Opdatér firmware").
+
+# MQTT keepalive 55 s instead of 29 min (faster "offline" detection in the app)
+config set server.v3 updatetime.keepalive 55
+
+# Weak wifi in the garage: stay on wifi down to -91 dBm, drop it at -95 dBm
+config set network wifi.sq.good -91
+config set network wifi.sq.bad -95
+
+# Vehicle type: official e-Golf. Changes to VWEGS once the SOVS layer is flashed.
+config set auto vehicle.type VWEG
+
+# No OTA on this module (4 MB, factory partition only): no automatic updates
+config set auto ota no

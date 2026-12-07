@@ -1,0 +1,17 @@
+# SOVS 4MB flash partition table for the LilyGo T-Call — factory only, no OTA.
+#
+# Same layout the module has run since June 2026 (legacy repo, tag
+# sovs-legacy-2026-12). It is kept unchanged so an app-only flash at 0x10000
+# keeps nvs and the /store config filesystem. It differs from upstream's
+# support/partitions4M.csv only in having no otadata partition (nvs is 4K
+# larger instead); factory and store sit at the same offsets as upstream.
+#
+# Flash offsets: bootloader 0x1000, partition table 0x8000, app 0x10000.
+# A boot loop printing "invalid header: 0xffffffff" means there is no app at
+# 0x10000 (a flashing problem, not a code bug): flash all three files.
+#
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x5000
+phy_init, data, phy,     0xe000,   0x1000
+factory,  app,  factory, 0x10000,  0x2f0000
+store,    data, fat,     ,         1M
