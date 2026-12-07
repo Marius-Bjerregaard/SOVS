@@ -1,0 +1,155 @@
+// Command feedback (xvg.v.cmd.ready / xvg.v.cmd.result), refusals, wake budget.
+#include "test_util.hpp"
+
+static void test_climate_on_ok() {
+    printf("\ntest_climate_on_ok\n");
+    Car c;
+    c.tick();
+    CHECK(c.ready(), "ready while idle and parked");
+    size_t nm0 = c.nm_frames();
+    CHECK(c.v->CommandClimateControl(true) == Success, "climate ON accepted");
+    CHECK(c.result() == "climate:on:busy", "result busy while the command runs");
+    CHECK(!c.ready(), "not ready while the command runs");
+    CHECK(c.nm_frames() > nm0, "the official controller started its wake");
+    c.tick(3);
+    CHECK(c.result() == "climate:on:busy", "still busy until the car confirms");
+    c.hvac(true);
+    c.tick();
+    CHECK(c.result() == "climate:on:ok", "ok once v.e.hvac is on");
+    CHECK(c.ready(), "ready again");
+    CHECK(!MyEvents.log.empty() && MyEvents.log.back() == "xvg.climate.on", "event xvg.climate.on");
+    c.v->CommandClimateControl(false);
+    c.hvac(false);
+    c.tick();
+    CHECK(c.result() == "climate:off:ok", "OFF confirmed");
+    CHECK(MyEvents.log.back() == "xvg.climate.off", "event xvg.climate.off");
+}
+
+static void test_climate_timeout() {
+    printf("\ntest_climate_timeout\n");
+    Car c;
+    c.v->CommandClimateControl(true);
+    c.tick(SOVS_CMD_TIMEOUT_S - 1);
+    CHECK(c.result() == "climate:on:busy", "busy until the timeout");
+    c.tick(2);
+    CHECK(c.result() == "climate:on:failed:timeout", "failed:timeout when the car never confirms");
+    CHECK(c.ready(), "ready after the failure");
+    CHECK(!c.v->RunActive(), "no climate run after a failed start");
+}
+
+static void test_refusals() {
+    printf("\ntest_refusals\n");
+    Car c;
+    c.ignition(true);
+    c.tick();
+    CHECK(!c.ready(), "not ready while the car is on");
+    size_t nm0 = c.nm_frames();
+    CHECK(c.v->CommandClimateControl(true) == Fail, "climate refused while the car is on");
+    CHECK(c.result() == "climate:on:refused:driving", "reason driving");
+    CHECK(c.nm_frames() == nm0, "nothing sent on the bus");
+    CHECK(c.v->CommandStartCharge() == Fail && c.result() == "charge:on:refused:driving",
+          "charge refused while the car is on");
+    c.ignition(false);
+    StandardMetrics.ms_v_env_gear->SetValue(1);
+    CHECK(c.v->CommandClimateControl(true) == Fail, "refused in gear");
+    StandardMetrics.ms_v_env_gear->SetValue(0);
+
+    CHECK(c.v->CommandStartCharge() == Fail && c.result() == "charge:on:refused:noplug",
+          "charge refused without a cable");
+    c.plug(true);
+    CHECK(c.v->CommandStartCharge() == Success, "charge accepted with a cable");
+    CHECK(c.v->CommandClimateControl(true) == Fail && c.result() == "climate:on:refused:busy",
+          "a second command is refused while one runs");
+    CHECK(c.v->CommandSetChargeCurrent(10) == Fail && c.result() == "climit:10:refused:busy",
+          "charge current refused while one runs");
+    c.charging(true);
+    c.tick();
+    CHECK(c.result() == "charge:on:ok", "charge ok once v.c.inprogress is on");
+
+    c.hvac(true);
+    c.tick();
+    CHECK(c.v->CommandStopCharge() == Fail && c.result() == "charge:off:refused:climate",
+          "charge stop refused while climate runs");
+    c.hvac(false);
+    c.tick();
+    CHECK(c.v->CommandStopCharge() == Success, "charge stop accepted");
+    c.charging(false);
+    c.tick();
+    CHECK(c.result() == "charge:off:ok", "charge stop ok");
+}
+
+static void test_off_cancels_start() {
+    printf("\ntest_off_cancels_start\n");
+    Car c;
+    c.v->CommandClimateControl(true);
+    c.tick(2);
+    CHECK(c.v->CommandClimateControl(false) == Success, "OFF accepted while the ON is starting");
+    c.tick();
+    CHECK(c.result() == "climate:off:ok", "OFF ok (climate never came on)");
+    CHECK(!c.v->RunActive(), "no run");
+}
+
+static void test_climit() {
+    printf("\ntest_climit\n");
+    Car c;
+    StandardMetrics.ms_v_charge_climit->SetValue(13);
+    CHECK(c.v->CommandSetChargeCurrent(10) == Success, "charge current accepted");
+    CHECK(c.result() == "climit:10:busy", "busy");
+    c.tick(2);
+    StandardMetrics.ms_v_charge_climit->SetValue(10);
+    c.tick();
+    CHECK(c.result() == "climit:10:ok", "ok when v.c.climit shows the value");
+    // The official controller snaps to a step the car accepts: report what it became.
+    c.v->CommandSetChargeCurrent(16);
+    StandardMetrics.ms_v_charge_climit->SetValue(13);
+    c.tick();
+    CHECK(c.result() == "climit:13:ok", "a snapped value is reported as the value the car took");
+}
+
+static void test_seq_increments() {
+    printf("\ntest_seq_increments\n");
+    Car c;
+    c.ignition(true);
+    c.v->CommandClimateControl(true);
+    std::string a = g_metrics.strings["xvg.v.cmd.result"];
+    c.v->CommandClimateControl(true);
+    std::string b = g_metrics.strings["xvg.v.cmd.result"];
+    CHECK(a != b, "identical results still differ by <seq>");
+}
+
+static void test_wake_budget() {
+    printf("\ntest_wake_budget\n");
+    Car c;
+    CHECK(c.v->AutoWakeBlocked() == OvmsVehicleVWeGolfSovs::WAKE_OK, "no wake-ups yet: ok");
+    c.v->WakeNote();
+    CHECK(c.v->AutoWakeBlocked() == OvmsVehicleVWeGolfSovs::WAKE_TOO_SOON, "too soon right after one");
+    c.tick(SOVS_WAKE_MIN_S_DEF);
+    CHECK(c.v->AutoWakeBlocked() == OvmsVehicleVWeGolfSovs::WAKE_OK, "ok after wake_min_s");
+    c.cfg("wake_max_day", "3");
+    c.v->WakeNote(); c.tick(40);
+    c.v->WakeNote(); c.tick(40);
+    CHECK(c.v->AutoWakeBlocked() == OvmsVehicleVWeGolfSovs::WAKE_DAY_LIMIT, "daily limit reached");
+    c.v->WakeLimitResult(OvmsVehicleVWeGolfSovs::OP_CLIMATE);
+    CHECK(c.result() == "climate:on:refused:wakelimit", "refused:wakelimit published");
+    std::string first = g_metrics.strings["xvg.v.cmd.result"];
+    c.v->WakeLimitResult(OvmsVehicleVWeGolfSovs::OP_CLIMATE);
+    CHECK(g_metrics.strings["xvg.v.cmd.result"] == first, "...at most once per 10 min");
+    // A manual command is never blocked, but counts.
+    int n = c.v->WakeCount();
+    CHECK(c.v->CommandClimateControl(true) == Success, "manual command not blocked by the budget");
+    CHECK(c.v->WakeCount() == n + 1, "manual command counted");
+    c.cfg("wake_max_day", "0");
+    c.cfg("wake_min_s", "0");
+    c.hvac(true); c.tick();
+    CHECK(c.v->AutoWakeBlocked() == OvmsVehicleVWeGolfSovs::WAKE_OK, "0 switches both limits off");
+}
+
+void run_command_tests() {
+    test_climate_on_ok();
+    test_climate_timeout();
+    test_refusals();
+    test_off_cancels_start();
+    test_climit();
+    test_seq_increments();
+    test_wake_budget();
+}
