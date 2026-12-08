@@ -78,6 +78,17 @@
 #define SOVS_CAP_SAVE_SECS        3600  // persist the estimate at most this often...
 #define SOVS_CAP_SAVE_DELTA       0.1F  // ...and only when it moved this much (kWh)
 
+// --- Charge power / current / plug ------------------------------------------------
+// On this car the BMS frame 0x191 (pack current and voltage) is on the powertrain
+// bus (FCAN), not on the comfort bus the official module listens to. The layer
+// listens to FCAN as can2 (MCP2515, listen-only; config xvg fcan, default yes)
+// and decodes 0x191 the way the official code does. While charging v.c.power is
+// the power into the pack and v.c.current the current at the wall, estimated from
+// it (the car sends no AC values): P / (xvg ac_voltage x xvg ac_eff %); v.c.voltage
+// is xvg ac_voltage. xvg.c.dc.current is the pack current.
+#define SOVS_AC_VOLTAGE_DEF       230
+#define SOVS_AC_EFF_DEF           92
+
 // --- Keep-warm on short stops ---------------------------------------------------
 #define SOVS_STOP_DELAY_S         20    // wait after switch-off (driver may restart)
 #define SOVS_STOP_WAIT_S          90    // then keep trying this long (busy / car not settled)
@@ -139,6 +150,8 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
 
     // Extra decoding on top of the official one (which runs first, unchanged).
     void IncomingFrameCan3(CAN_frame_t* p_frame) override;
+    // FCAN (powertrain bus): only 0x191, see SOVS_AC_*.
+    void IncomingFrameCan2(CAN_frame_t* p_frame) override;
 
     // Test access.
     float SoeForTest() const { return m_soe; }
@@ -211,6 +224,11 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     void CheckReminders(int now);
     void PublishLocalTime(time_t wall);
     void LockFromDoors(const CAN_frame_t* p_frame);
+    void Bms191(const uint8_t* d);
+    void ChargeFromPack();
+    static bool CableIn594(const uint8_t* d);
+    OvmsMetricInt*   m_ms_c_plug = nullptr;        // xvg.c.plug: 0x594 plug status, raw 0..3
+    OvmsMetricFloat* m_ms_c_dc_current = nullptr;  // xvg.c.dc.current: pack current while charging (A)
     bool    m_lock_mode_sent = false; // 0x583 d[7] carries a locking mode (not on this car)
     uint8_t m_lock_seen = 0;          // bit 0: 0x583, bit 1: 0x3D0, bit 2: 0x3D1 received
     OvmsMetricBool* m_ms_door_lock[4] = {};       // the official xvg.v.d.lock.fl|fr|rl|rr

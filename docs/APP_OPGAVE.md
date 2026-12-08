@@ -241,7 +241,9 @@ Undertyperne (sidste del af `notify/<type>/<subtype>`) er ændret:
 
 `cc_temp`, `cc_defrost`, `cc_onbat`, `cc_maxrun`, `cc_timeout`, `cc_dur_timer`,
 alle `cc_timer_*` og `cc_timer2_*` undtagen `cc_timer_minsoc`, `chg_socstop`,
-`chg_minsoc`, `ocu_min12v`, `ocu_nm_full`, `fcan`, `ac_eff`, `ac_voltage`, `bat_isign`.
+`chg_minsoc`, `ocu_min12v`, `ocu_nm_full`, `bat_isign`.
+(`fcan`, `ac_eff` og `ac_voltage` er tilbage siden 2026-12-08: FCAN-lytning og
+AC-estimatet af `v/c/current`.)
 
 12 V-vagten er fjernet (modulet har hardware-beskyttelse). Fjern UI for
 `ocu_min12v`, hvis det findes.

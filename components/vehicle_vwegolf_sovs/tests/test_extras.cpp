@@ -204,4 +204,53 @@ void test_extras() {
         c.tick(30 * 60);
         CHECK(MyNotify.count == 0, "warn_window_min 0: reminder off");
     }
+
+    printf("\n== extras: FCAN 0x191, charge power / current, plug ==\n");
+    {
+        Car c;
+        CHECK(c.v->m_can2 != nullptr, "FCAN (can2) registered by default");
+        c.cfg("fcan", "no");
+        OvmsVehicleVWeGolfSovs v2;
+        CHECK(v2.m_can2 == nullptr, "xvg fcan no: no FCAN");
+    }
+    {
+        Car c;
+        // 0x594: charging (d[3] bit 5), Type 2 (d[5] bits 2-3), plug locked (d[6] bits 4-5).
+        frame(c, 0x594, {0, 0, 0, 0x20, 0, 0x04, 0x30, 0});
+        CHECK(StandardMetrics.ms_v_charge_inprogress->AsBool(), "0x594: charging (official)");
+        // 0x191 on FCAN: -10 A (into the pack) at 350 V.
+        CAN_frame_t f{};
+        f.MsgID = 0x191;
+        f.origin = c.v->m_can2;
+        f.FIR.B.DLC = 8;
+        uint8_t bms[8] = {0, 0x90, 0x80, 0x78, 0x05, 0, 0, 0};
+        for (int i = 0; i < 8; i++) f.data.u8[i] = bms[i];
+        c.v->IncomingFrameCan2(&f);
+        CHECK(fabsf(num("ms_v_bat_current") + 10.0F) < 0.01F, "FCAN 0x191: pack current (output-positive)");
+        CHECK(fabsf(num("ms_v_bat_voltage") - 350.0F) < 0.01F, "FCAN 0x191: pack voltage");
+        CHECK(fabsf(num("ms_v_charge_power") - 3.5F) < 0.01F, "v.c.power = power into the pack");
+        CHECK(fabsf(num("ms_v_charge_current") - 16.5F) < 0.01F, "v.c.current = AC estimate (230 V, 92 %)");
+        CHECK(fabsf(num("ms_v_charge_voltage") - 230.0F) < 0.01F, "v.c.voltage = xvg ac_voltage");
+        CHECK(fabsf(num("xvg.c.dc.current") - 10.0F) < 0.01F, "xvg.c.dc.current = pack current");
+        frame(c, 0x594, {0, 0, 0, 0x20, 0, 0x04, 0x30, 0});
+        CHECK(fabsf(num("ms_v_charge_voltage") - 230.0F) < 0.01F, "next 0x594 keeps the AC voltage");
+
+        // Charge stopped, cable still in: charge type 0, plug status 3.
+        frame(c, 0x594, {0, 0, 0, 0x00, 0, 0x00, 0x30, 0});
+        CHECK(!StandardMetrics.ms_v_charge_inprogress->AsBool(), "stopped");
+        CHECK(StandardMetrics.ms_v_door_chargeport->AsBool(), "cable still seen from the plug status");
+        CHECK(num("xvg.c.plug") == 3.0F, "xvg.c.plug = raw plug status");
+        CHECK(num("ms_v_charge_current") == 0.0F && num("ms_v_charge_power") == 0.0F,
+              "charge current / power zeroed when the charge ends");
+        CHECK(num("xvg.c.dc.current") == 0.0F, "pack charge current zeroed too");
+        c.v->IncomingFrameCan2(&f);
+        CHECK(num("ms_v_charge_current") == 0.0F, "no charge current while not charging");
+
+        // Grid connected (d[5] bit 4) alone is a cable too.
+        frame(c, 0x594, {0, 0, 0, 0x00, 0, 0x10, 0x00, 0});
+        CHECK(StandardMetrics.ms_v_door_chargeport->AsBool(), "grid connected: cable in");
+        // No plug.
+        frame(c, 0x594, {0, 0, 0, 0x00, 0, 0x00, 0x10, 0});
+        CHECK(!StandardMetrics.ms_v_door_chargeport->AsBool(), "plug status 1: no cable");
+    }
 }

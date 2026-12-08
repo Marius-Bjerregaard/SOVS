@@ -9,6 +9,10 @@
 ;      * xvg.b.12v / v.b.12v.current from the car's DC/DC frame (0x3B1),
 ;      * v.e.handbrake from 0x3DC,
 ;      * v.e.locked from the door locks when 0x583 has no locking mode (this car),
+;      * charge power / current from the BMS frame 0x191 on FCAN (can2), with the
+;        current at the wall estimated from the power (see SOVS_AC_*),
+;      * v.d.cp from the plug status in 0x594 (the official code only sees a cable
+;        while the car asks for charge power),
 ;      * xvg.m.localtime (the module's clock, for the app),
 ;      * reminders: car left unlocked, cable in but not charging, window left open.
 ;    The official decoder always runs first and is left as it is.
@@ -96,6 +100,13 @@ void OvmsVehicleVWeGolfSovs::ExtrasInit() {
                                           "xvg.v.d.window.rl", "xvg.v.d.window.rr"};
     for (int i = 0; i < 4; i++)
         m_ms_window[i] = MyMetrics.InitInt(window[i], SM_STALE_HIGH, -1, Percentage);
+    m_ms_c_plug       = MyMetrics.InitInt("xvg.c.plug", SM_STALE_HIGH, 0);
+    m_ms_c_dc_current = InitFloat("xvg.c.dc.current");
+
+    // FCAN for 0x191 (listen-only, never sends). Not when the comfort bus itself
+    // is can2 (xvg kcan_bus 2).
+    if (CfgBool("fcan", true) && CfgInt("kcan_bus", 1, 1, 3) != 2)
+        RegisterCanBus(2, CAN_MODE_LISTEN, CAN_SPEED_500KBPS);
 
     // Capacity estimate saved by an earlier run (Wh).
     int wh = MyConfig.GetParamValueInt("xvg", "cap_est", 0);
@@ -109,11 +120,30 @@ void OvmsVehicleVWeGolfSovs::ExtrasInit() {
 // Extra decoding (CAN RX task: metrics and plain values only, no flash writes)
 // ---------------------------------------------------------------------------
 void OvmsVehicleVWeGolfSovs::IncomingFrameCan3(CAN_frame_t* p_frame) {
+    if (p_frame->FIR.B.FF == CAN_frame_std && p_frame->MsgID == 0x594) {
+        // The official code takes "cable in" (v.d.cp) from the charge type in
+        // d[5] bits 2-3, which is 0 as soon as the car stops asking for power: after
+        // a charge is stopped the cable reads as gone. The plug status in d[6]
+        // bits 4-5 (0 init, 1 no plug, 2 plug detected, 3 detected + locked) and
+        // "grid connected" (d[5] bit 4) still see it. The official decoder gets a
+        // copy with the charge type set to 3 ("cable in, no charge needed") then,
+        // so it sets v.d.cp itself and the metric does not flap on every frame.
+        CAN_frame_t f = *p_frame;
+        bool in = CableIn594(f.data.u8);
+        m_ms_c_plug->SetValue((int)((f.data.u8[6] >> 4) & 0x3));
+        if (in && (f.data.u8[5] & 0x0C) == 0) f.data.u8[5] |= 0x0C;
+        OvmsVehicleVWeGolf::IncomingFrameCan3(&f);
+        ChargeFromPack();
+        return;
+    }
     OvmsVehicleVWeGolf::IncomingFrameCan3(p_frame);
 
     if (p_frame->FIR.B.FF != CAN_frame_std) return;
     const uint8_t* d = p_frame->data.u8;
     switch (p_frame->MsgID) {
+        case 0x191:    // in case a car has it on the comfort bus: decoded officially
+            ChargeFromPack();
+            break;
         case 0x5CA: {  // HV battery energy content, 11 bit, 50 Wh per step
             if ((d[2] & 0x7F) == 0x7F) break;   // start-up sentinel
             uint16_t raw = ((uint16_t)(d[1] & 0xF0) >> 4) | ((uint16_t)(d[2] & 0x7F) << 4);
@@ -181,6 +211,55 @@ void OvmsVehicleVWeGolfSovs::LockFromDoors(const CAN_frame_t* p_frame) {
     for (OvmsMetricBool* door : m_ms_door_lock)
         locked = locked && door->AsBool();
     StandardMetrics.ms_v_env_locked->SetValue(locked);
+}
+
+// A cable in the inlet (0x594): grid connected, or the plug status says detected.
+bool OvmsVehicleVWeGolfSovs::CableIn594(const uint8_t* d) {
+    return (d[5] & 0x10) != 0 || ((d[6] >> 4) & 0x3) >= 2;
+}
+
+// FCAN. Only the BMS frame is used; everything else FCAN carries is read from the
+// comfort bus by the official code (two sources for one metric would fight).
+void OvmsVehicleVWeGolfSovs::IncomingFrameCan2(CAN_frame_t* p_frame) {
+    if (p_frame->FIR.B.FF != CAN_frame_std || p_frame->MsgID != 0x191) return;
+    Bms191(p_frame->data.u8);
+    ChargeFromPack();
+}
+
+// 0x191 exactly as the official decoder reads it on the comfort bus
+// (OvmsVehicleVWeGolf::IncomingFrameCan3; that one cannot be called for an FCAN
+// frame, it would count FCAN traffic as comfort bus activity).
+void OvmsVehicleVWeGolfSovs::Bms191(const uint8_t* d) {
+    if (d[2] == 0xFF) return;   // start-up sentinel
+    // 12 bit, 1 A, raw value charge-positive -> output-positive (OVMS convention).
+    uint16_t raw_i = ((uint16_t)(d[1] & 0xF0) >> 4) | ((uint16_t)d[2] << 4);
+    float i = 2047.0F - (float)raw_i;
+    // 12 bit, 0.25 V.
+    uint16_t raw_u = (uint16_t)d[3] | ((uint16_t)(d[4] & 0x0F) << 8);
+    float u = (float)raw_u * 0.25F;
+    StandardMetrics.ms_v_bat_current->SetValue(i);
+    StandardMetrics.ms_v_bat_voltage->SetValue(u);
+    StandardMetrics.ms_v_bat_power->SetValue(u * i / 1000.0F);
+}
+
+// Charge metrics from the pack values while charging (v.c.inprogress is the
+// official one, from 0x594). The official code zeroes power and current when a
+// charge ends.
+void OvmsVehicleVWeGolfSovs::ChargeFromPack() {
+    if (!StandardMetrics.ms_v_charge_inprogress->AsBool()) {
+        m_ms_c_dc_current->SetValue(0.0F);
+        return;
+    }
+    float p = -StandardMetrics.ms_v_bat_power->AsFloat();      // into the pack, kW
+    float i = -StandardMetrics.ms_v_bat_current->AsFloat();
+    if (p < 0.0F) p = 0.0F;   // climate running on the cable can draw more than the charge
+    if (i < 0.0F) i = 0.0F;
+    float u_ac = (float)CfgInt("ac_voltage", SOVS_AC_VOLTAGE_DEF, 100, 400);
+    float eff  = (float)CfgInt("ac_eff", SOVS_AC_EFF_DEF, 50, 100) / 100.0F;
+    StandardMetrics.ms_v_charge_power->SetValue(p);
+    StandardMetrics.ms_v_charge_voltage->SetValue(u_ac);
+    StandardMetrics.ms_v_charge_current->SetValue(roundf(p * 1000.0F / (u_ac * eff) * 10.0F) / 10.0F);
+    m_ms_c_dc_current->SetValue(i);
 }
 
 // ---------------------------------------------------------------------------
