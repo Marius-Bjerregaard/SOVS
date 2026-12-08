@@ -10,7 +10,7 @@
 ;      * v.e.handbrake from 0x3DC,
 ;      * v.e.locked from the door locks when 0x583 has no locking mode (this car),
 ;      * xvg.m.localtime (the module's clock, for the app),
-;      * reminders: car left unlocked, cable in but not charging.
+;      * reminders: car left unlocked, cable in but not charging, window left open.
 ;    The official decoder always runs first and is left as it is.
 */
 
@@ -91,6 +91,11 @@ void OvmsVehicleVWeGolfSovs::ExtrasInit() {
                                              "xvg.v.d.lock.rl", "xvg.v.d.lock.rr"};
     for (int i = 0; i < 4; i++)
         m_ms_door_lock[i] = MyMetrics.InitBool(door_lock[i], SM_STALE_HIGH, false);
+    // ...and its window positions (% open, -1 = not seen), for the window reminder.
+    static const char* const window[4] = {"xvg.v.d.window.fl", "xvg.v.d.window.fr",
+                                          "xvg.v.d.window.rl", "xvg.v.d.window.rr"};
+    for (int i = 0; i < 4; i++)
+        m_ms_window[i] = MyMetrics.InitInt(window[i], SM_STALE_HIGH, -1, Percentage);
 
     // Capacity estimate saved by an earlier run (Wh).
     int wh = MyConfig.GetParamValueInt("xvg", "cap_est", 0);
@@ -234,6 +239,7 @@ void OvmsVehicleVWeGolfSovs::PublishLocalTime(time_t wall) {
 //   xvg warn_unlock_min  car switched off and unlocked this long (default 10)
 //   xvg warn_plug_min    cable in, car off, not charging, battery not full and
 //                        not held back by the charge plan (default 15)
+//   xvg warn_window_min  car switched off and a window open this long (default 10)
 // ---------------------------------------------------------------------------
 void OvmsVehicleVWeGolfSovs::CheckReminders(int now) {
     bool on = StandardMetrics.ms_v_env_on->AsBool();
@@ -270,5 +276,23 @@ void OvmsVehicleVWeGolfSovs::CheckReminders(int now) {
         snprintf(msg, sizeof(msg), "Plugged in but not charging (battery %.0f%%)", soc);
         ESP_LOGW(TAG, "Reminder: %s", msg);
         Notify("alert", "xvg.charge", msg);
+    }
+
+    // The door units report the window positions until the car sleeps; the
+    // last value stands while it does.
+    int  wm = CfgInt("warn_window_min", SOVS_WARN_WINDOW_DEF, 0, 1440);
+    bool window_open = false;
+    for (OvmsMetricInt* window : m_ms_window)
+        window_open = window_open || window->AsFloat() > 0.0F;   // -1 = not seen
+    if (on || !window_open || wm <= 0) {
+        m_warn_window_since = 0;
+        m_warn_window_sent  = false;
+    } else if (m_warn_window_since == 0) {
+        m_warn_window_since = now;
+    } else if (!m_warn_window_sent && now - m_warn_window_since >= wm * 60) {
+        m_warn_window_sent = true;
+        snprintf(msg, sizeof(msg), "A window has been left open for %d min", wm);
+        ESP_LOGW(TAG, "Reminder: %s", msg);
+        Notify("alert", "xvg.window", msg);
     }
 }

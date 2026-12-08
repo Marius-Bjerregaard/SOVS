@@ -67,6 +67,7 @@
 #define SOVS_WARN_UNLOCK_DEF      10    // xvg warn_unlock_min: car off and unlocked
 #define SOVS_WARN_PLUG_DEF        15    // xvg warn_plug_min: cable in, not charging
 #define SOVS_WARN_PLUG_SOC_MAX    97.0F // no plug reminder at or above this SOC
+#define SOVS_WARN_WINDOW_DEF      10    // xvg warn_window_min: car off, a window open
 
 // --- Battery extras -------------------------------------------------------------
 // 0x5CA is the energy LEFT in the pack (SOE). Full usable capacity is estimated
@@ -213,6 +214,7 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     bool    m_lock_mode_sent = false; // 0x583 d[7] carries a locking mode (not on this car)
     uint8_t m_lock_seen = 0;          // bit 0: 0x583, bit 1: 0x3D0, bit 2: 0x3D1 received
     OvmsMetricBool* m_ms_door_lock[4] = {};       // the official xvg.v.d.lock.fl|fr|rl|rr
+    OvmsMetricInt*  m_ms_window[4] = {};          // the official xvg.v.d.window.fl|fr|rl|rr
     float m_soe = 0.0F;               // energy left (kWh), from 0x5CA
     float m_cap_est = 0.0F;           // smoothed full-capacity estimate (kWh)
     float m_cap_saved = 0.0F;
@@ -224,6 +226,8 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     bool  m_warn_unlock_sent = false;
     int   m_warn_plug_since = 0;
     bool  m_warn_plug_sent = false;
+    int   m_warn_window_since = 0;
+    bool  m_warn_window_sent = false;
     bool  m_plan_paused = false;      // the charge plan is holding the charge back
     int   m_clock_last_min = -1;
     OvmsMetricFloat*  m_ms_b_energy = nullptr;    // xvg.b.energy (kWh left)

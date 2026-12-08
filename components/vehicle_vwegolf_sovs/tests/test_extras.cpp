@@ -171,4 +171,37 @@ void test_extras() {
         c.tick(20 * 60);
         CHECK(MyNotify.count == 0, "battery full: no reminder");
     }
+    // Rear door unit frames as in the official tests: d[3] = position, d[4] bit 7 = valid.
+    {
+        Car c;
+        StandardMetrics.ms_v_env_locked->SetValue(true);
+        c.tick(11 * 60);
+        CHECK(MyNotify.count == 0, "windows not seen: no reminder");
+        frame(c, 0x3CE, {0x00, 0x00, 0x00, 0x02, 0x84, 0x00, 0x00, 0x00});
+        c.tick(11 * 60);
+        CHECK(MyNotify.count == 0, "window closed: no reminder");
+        frame(c, 0x3CE, {0x00, 0x00, 0x00, 0xC4, 0x80, 0x00, 0x00, 0x00});
+        c.tick(9 * 60);
+        CHECK(MyNotify.count == 0, "window open 9 min: not yet");
+        c.tick(70);
+        CHECK(MyNotify.count == 1 && MyNotify.last_subtype == "xvg.window", "window open 10 min: reminder");
+        c.tick(30 * 60);
+        CHECK(MyNotify.count == 1, "only one reminder per occasion");
+        StandardMetrics.ms_v_env_on->SetValue(true);
+        c.tick(5);
+        StandardMetrics.ms_v_env_on->SetValue(false);
+        c.tick(10 * 60 + 5);
+        CHECK(MyNotify.count == 2, "driven and parked with it still open: new reminder");
+        frame(c, 0x3CE, {0x00, 0x00, 0x00, 0x02, 0x84, 0x00, 0x00, 0x00});
+        c.tick(30 * 60);
+        CHECK(MyNotify.count == 2, "window closed again: quiet");
+    }
+    {
+        Car c;
+        StandardMetrics.ms_v_env_locked->SetValue(true);
+        c.cfg("warn_window_min", "0");
+        frame(c, 0x3CE, {0x00, 0x00, 0x00, 0xC4, 0x80, 0x00, 0x00, 0x00});
+        c.tick(30 * 60);
+        CHECK(MyNotify.count == 0, "warn_window_min 0: reminder off");
+    }
 }

@@ -30,7 +30,7 @@ Ukendte/manglende metrics skal bare give tom visning, ikke fejl.
 | Klima-varighed | `xvg/cc/duration` = `<timer>|<manuel>` minutter (se punkt 4 om `<timer>`) |
 | Hold-varm | metric `xvg/cc/stop` = `<on|off>|<min>|<vinduer>|<steder>`; config `cc_stop_on`, `cc_stop_dur`, `cc_stop_windows`, `cc_stop_places`, `cc_stop_mindrive`, `cc_stop_req` |
 | Billig-opladning | config `chg_plan` (`<start>-<slut>,...` epoch UTC), metric `xvg/c/plan` = `none|charge|pause` |
-| Påmindelser | config `warn_unlock_min`, `warn_plug_min` |
+| Påmindelser | config `warn_unlock_min`, `warn_plug_min`, `warn_window_min` |
 | Manuel klima-varighed | config `cc_dur_manual` |
 | Min. batteri uden kabel | config `cc_timer_minsoc` (bruges nu af hold-varm og automatisk klima-genstart) |
 | Energi/12 V/ur | `xvg/b/energy` (kWh tilbage), `xvg/b/12v` (V), `xvg/m/localtime` |
