@@ -1,0 +1,9 @@
+# SOVS helper, 16 MB. Two OTA slots for the helper itself, 8 MB for the
+# module image it keeps (bootloader, partition table, OVMS app).
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+otadata,  data, ota,     0xf000,   0x2000
+phy_init, data, phy,     0x11000,  0x1000
+ota_0,    app,  ota_0,   0x20000,  0x200000
+ota_1,    app,  ota_1,   0x220000, 0x200000
+image,    data, 0x40,    0x800000, 0x800000

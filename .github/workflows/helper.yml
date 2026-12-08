@@ -1,0 +1,42 @@
+# Builds the SOVS helper (ESP32-S3 that flashes the module, see helper/README.md)
+# with Espressif's ESP-IDF image and keeps the binaries as a workflow artifact.
+
+name: Helper build
+
+on:
+  push:
+    paths: ["helper/**", ".github/workflows/helper.yml"]
+  pull_request:
+    paths: ["helper/**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: bash
+        working-directory: helper
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py set-target esp32s3
+          idf.py build
+
+      - name: Collect binaries
+        shell: bash
+        run: |
+          B=helper/build
+          mkdir -p helper-dist
+          cp "$B/bootloader/bootloader.bin" helper-dist/bootloader.bin
+          cp "$B/partition_table/partition-table.bin" helper-dist/partitions.bin
+          cp "$B/sovs-helper.bin" helper-dist/sovs-helper.bin
+          cp "$B/flash_args" helper-dist/flash_args
+          ls -la helper-dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sovs-helper
+          path: helper-dist/
