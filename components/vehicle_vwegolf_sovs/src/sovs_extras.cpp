@@ -128,10 +128,23 @@ void OvmsVehicleVWeGolfSovs::IncomingFrameCan3(CAN_frame_t* p_frame) {
         // "grid connected" (d[5] bit 4) still see it. The official decoder gets a
         // copy with the charge type set to 3 ("cable in, no charge needed") then,
         // so it sets v.d.cp itself and the metric does not flap on every frame.
+        //
+        // The other way round, charge type 3 is NOT a cable on this car: it
+        // follows the climate (2026-12-08: v.d.cp went yes/no with climate
+        // on/off, cable out). With no cable seen from plug status / grid, 3 is
+        // cleared to 0 when the plug status says "no plug" (1) or v.d.cp is
+        // already off; otherwise (plug status 0 = init, cable last seen) it stands.
         CAN_frame_t f = *p_frame;
         bool in = CableIn594(f.data.u8);
-        m_ms_c_plug->SetValue((int)((f.data.u8[6] >> 4) & 0x3));
-        if (in && (f.data.u8[5] & 0x0C) == 0) f.data.u8[5] |= 0x0C;
+        uint8_t type = (f.data.u8[5] >> 2) & 0x3;
+        uint8_t plug = (f.data.u8[6] >> 4) & 0x3;
+        m_ms_c_plug->SetValue((int)plug);
+        if (in && type == 0) {
+            f.data.u8[5] |= 0x0C;
+        } else if (type == 3 && !in &&
+                   (plug == 1 || !StandardMetrics.ms_v_door_chargeport->AsBool())) {
+            f.data.u8[5] &= (uint8_t)~0x0C;
+        }
         OvmsVehicleVWeGolf::IncomingFrameCan3(&f);
         ChargeFromPack();
         return;

@@ -56,6 +56,29 @@ void test_extras() {
         CHECK(MyConfig.GetParamValueInt("xvg", "cap_est", 0) == 20000, "capacity estimate saved to config");
     }
 
+    printf("\n== extras: charge type 3 in 0x594 is not a cable ==\n");
+    {
+        // d[5] bits 2-3 = charge type, d[6] bits 4-5 = plug status (0 init, 1 none).
+        Car c;
+        auto cp = [] { return StandardMetrics.ms_v_door_chargeport->AsBool(); };
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x00, 0});
+        CHECK(!cp(), "type 0, plug status init: no cable");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x00, 0});
+        CHECK(!cp(), "type 3 (climate on) with v.d.cp off does not set it");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x10, 0});
+        CHECK(!cp(), "type 3 with plug status 'no plug' neither");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x04, 0x00, 0});
+        CHECK(cp(), "type 1 = Type 2 cable sets v.d.cp");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x00, 0});
+        CHECK(cp(), "type 3 after a cable, plug status init: v.d.cp stands (charge complete)");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x10, 0});
+        CHECK(!cp(), "type 3 but plug status 'no plug': unplugged while the climate runs");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x30, 0});
+        CHECK(cp(), "type 3 with plug locked: cable in");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x00, 0});
+        CHECK(!cp(), "type 0 clears it again");
+    }
+
     printf("\n== extras: energy charged ==\n");
     {
         Car c;
