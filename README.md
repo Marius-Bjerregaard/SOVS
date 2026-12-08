@@ -13,6 +13,7 @@ Nothing inside `ovms/` is ever edited. Everything SOVS-specific sits beside it:
 | `config/partitions4M.csv` | The module's partition table (factory only, same as the legacy firmware) |
 | `config/config.txt` | `config set` commands that replace the legacy fork's code changes |
 | `components/` | SOVS's own components, added with `EXTRA_COMPONENT_DIRS` (the `VWEGS` vehicle layer) |
+| `helper/` | ESP32-S3 helper that flashes the module over its serial bootloader (Wi-Fi / OVMS link), see `helper/README.md` |
 | `tools/buildflash/` | Docker build + browser flash UI, with OVMS's own ESP-IDF |
 | `make.sh`, `test.sh` | Build / host tests (inside the image) |
 | `build-docker.sh`, `flash-ovms.sh` | Build in Docker / flash with esptool |
