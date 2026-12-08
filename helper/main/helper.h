@@ -39,7 +39,7 @@
 // ---------------------------------------------------------------------------
 // Behaviour
 // ---------------------------------------------------------------------------
-#define AWAKE_AFTER_POWER_ON_S   600   // Wi-Fi window after power-on / BOOT button
+#define AWAKE_AFTER_POWER_ON_S   600   // Wi-Fi window after power-on / RST / BOOT button
 #define AWAKE_AFTER_LINK_S        60   // after the last frame from OVMS
 #define AWAKE_AFTER_HTTP_S       300   // after the last HTTP request
 #define WIFI_TX_POWER_QDBM        52   // 13 dBm: the module's 5 V rail is small
@@ -126,6 +126,7 @@ void link_start(void);
 // ---------------------------------------------------------------------------
 void power_init(void);
 void power_keep_awake(uint32_t seconds);      // extend the awake window
+void power_request_wifi(uint32_t seconds);    // start the access point (from any task)
 void power_run(void);                         // never returns
 
 // ---------------------------------------------------------------------------

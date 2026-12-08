@@ -43,19 +43,29 @@ Nothing in `ovms/` is changed. The helper is a separate ESP-IDF project.
 
 ## Build and flash the helper
 
-```sh
-cd helper
-pio run                 # build (first run downloads ESP-IDF, takes a while)
-pio run -t upload       # USB on the board's "COM" port
-pio device monitor      # console: shows the Wi-Fi name and password
-```
+GitHub Actions builds it on every push to `helper/` (workflow *Helper build*,
+ESP-IDF 5.5); the binaries are the run's `sovs-helper` artifact.
+
+First flash, over the board's **COM** USB port, e.g. with
+[esptool-js](https://espressif.github.io/esptool-js/) in Chrome:
+
+| File | Offset |
+| --- | --- |
+| `bootloader.bin` | 0x0 |
+| `partitions.bin` | 0x8000 |
+| `ota_data_initial.bin` | 0xf000 |
+| `sovs-helper.bin` | 0x20000 |
+
+Or locally with ESP-IDF ≥ 5.5: `idf.py set-target esp32s3 && idf.py flash monitor`.
+The console (115200 baud on COM) shows the Wi-Fi name and password at boot.
+`platformio.ini` is there for PlatformIO, but untested.
 
 Later updates of the helper itself: `POST /api/helper/update` with
-`.pio/build/helper/firmware.bin` (a build that does not start is rolled back).
+`sovs-helper.bin` (a build that does not start is rolled back).
 
 ## Behaviour
 
-- After power-on or a press on **BOOT**: Wi-Fi access point
+- After power-on or a press on **RST** (or **BOOT** while it is awake): Wi-Fi access point
   `SOVS-helper-XXXX` (WPA2, random password stored in the helper, printed on
   the console) for 10 minutes, longer while a phone is connected.
 - Otherwise it is in deep sleep. A frame from OVMS on the link wakes it.

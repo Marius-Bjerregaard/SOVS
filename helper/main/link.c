@@ -125,15 +125,14 @@ static void handle(uint8_t cmd, const uint8_t *p, uint16_t len)
     case CMD_WIFI: {
         // u16 minutes (0 = default window). Answers "ssid\0password\0".
         uint16_t minutes = len >= 2 ? (uint16_t)(p[0] | p[1] << 8) : 0;
-        power_keep_awake(minutes ? minutes * 60u : AWAKE_AFTER_POWER_ON_S);
-        esp_err_t err = web_start();
+        power_request_wifi(minutes ? minutes * 60u : AWAKE_AFTER_POWER_ON_S);
         const char *ssid, *pass;
         web_wifi_credentials(&ssid, &pass);
         char out[64];
         size_t a = strlen(ssid) + 1, b = strlen(pass) + 1;
         memcpy(out, ssid, a);
         memcpy(out + a, pass, b);
-        reply(cmd, err == ESP_OK ? ST_OK : ST_ERROR, out, a + b);
+        reply(cmd, ST_OK, out, a + b);
         break;
     }
     case CMD_BEGIN: {
@@ -258,9 +257,9 @@ void link_start(void)
     };
     // Pull-up on RX: a link that is not wired (or OVMS not running) must not
     // look like traffic or wake the helper.
-    gpio_set_pull_mode(LINK_PIN_RX, GPIO_PULLUP_ONLY);
     ESP_ERROR_CHECK(uart_param_config(LINK_UART, &cfg));
     ESP_ERROR_CHECK(uart_set_pin(LINK_UART, LINK_PIN_TX, LINK_PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+    gpio_set_pull_mode(LINK_PIN_RX, GPIO_PULLUP_ONLY);
     ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 2 * (MAX_PAYLOAD + 16), 2048, 0, NULL, 0));
     xTaskCreate(link_task, "link", 6144, NULL, 6, NULL);
 }

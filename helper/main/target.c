@@ -108,6 +108,7 @@ static void port_deinit(esp_loader_port_t *port)
 }
 
 static esp_loader_port_ops_t s_ops;
+static bool s_stub;   // flasher stub running (else the ROM loader: smaller blocks)
 
 // ---------------------------------------------------------------------------
 // Partition table check
@@ -175,7 +176,8 @@ static esp_loader_error_t connect(esp_loader_t *loader, esp32_port_t *port)
     }
     esp_loader_connect_args_t args = ESP_LOADER_CONNECT_DEFAULT();
     err = esp_loader_connect_with_stub(loader, &args);
-    if (err != ESP_LOADER_SUCCESS) {
+    s_stub = err == ESP_LOADER_SUCCESS;
+    if (!s_stub) {
         ESP_LOGW(TAG, "stub connect failed (%s), trying the ROM loader", loader_err(err));
         err = esp_loader_connect(loader, &args);
     }
@@ -198,15 +200,15 @@ static esp_loader_error_t write_part(esp_loader_t *loader, part_id_t id, const p
         .offset = info->target_offset,
         // The ROM wants 4-byte multiples; the pad bytes (0xFF) are erased flash anyway.
         .image_size = (info->size + 3) & ~3u,
-        .block_size = sizeof(s_buf),
+        .block_size = s_stub ? sizeof(s_buf) : 1024,
     };
     esp_loader_error_t err = esp_loader_flash_start(loader, &cfg);
     if (err != ESP_LOADER_SUCCESS) {
         return err;
     }
-    for (uint32_t off = 0; off < cfg.image_size; off += sizeof(s_buf)) {
-        uint32_t n = cfg.image_size - off < sizeof(s_buf) ? cfg.image_size - off : sizeof(s_buf);
-        memset(s_buf, 0xFF, sizeof(s_buf));
+    for (uint32_t off = 0; off < cfg.image_size; off += cfg.block_size) {
+        uint32_t n = cfg.image_size - off < cfg.block_size ? cfg.image_size - off : cfg.block_size;
+        memset(s_buf, 0xFF, n);
         uint32_t real = off < info->size ? (info->size - off < n ? info->size - off : n) : 0;
         if (real && store_read(id, off, s_buf, real) != ESP_OK) {
             return ESP_LOADER_ERROR_FAIL;

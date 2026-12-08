@@ -32,6 +32,7 @@ jobs:
           mkdir -p helper-dist
           cp "$B/bootloader/bootloader.bin" helper-dist/bootloader.bin
           cp "$B/partition_table/partition-table.bin" helper-dist/partitions.bin
+          cp "$B/ota_data_initial.bin" helper-dist/ota_data_initial.bin
           cp "$B/sovs-helper.bin" helper-dist/sovs-helper.bin
           cp "$B/flash_args" helper-dist/flash_args
           ls -la helper-dist
