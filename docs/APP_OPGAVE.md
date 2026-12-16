@@ -28,7 +28,7 @@ Ukendte/manglende metrics skal bare give tom visning, ikke fejl.
 | Kommandosvar | `xvg/v/cmd/result` = `<seq>:<op>:<target>:<result>[:<reason>]`, `xvg/v/cmd/ready` |
 | Klima-slut | `xvg/cc/end` (UTC epoch sekunder, `0` = ingen) |
 | Klima-varighed | `xvg/cc/duration` = `<timer>|<manuel>` minutter (se punkt 4 om `<timer>`) |
-| Hold-varm | metric `xvg/cc/stop` = `<on|off>|<min>|<vinduer>|<steder>`; config `cc_stop_on`, `cc_stop_dur`, `cc_stop_windows`, `cc_stop_places`, `cc_stop_mindrive`, `cc_stop_req` |
+| Hold-varm | metric `xvg/cc/stop` = `<on|off>|<min>|<vinduer>|<steder>`; config `cc_stop_on`, `cc_stop_dur`, `cc_stop_windows`, `cc_stop_places`, `cc_stop_mindrive`, `cc_stop_maxdrive` (15 min), `cc_stop_tempdiff` (5 °C), `cc_stop_req` |
 | Billig-opladning | config `chg_plan` (`<start>-<slut>,...` epoch UTC), metric `xvg/c/plan` = `none|charge|pause` |
 | Påmindelser | config `warn_unlock_min`, `warn_plug_min`, `warn_window_min` |
 | Manuel klima-varighed | config `cc_dur_manual` |

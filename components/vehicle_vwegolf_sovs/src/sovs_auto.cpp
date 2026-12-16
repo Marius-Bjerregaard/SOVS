@@ -53,6 +53,10 @@ void OvmsVehicleVWeGolfSovs::PublishAutoSettings() {
 //                        work) where a stop is NOT short: no keep-warm there.
 //   xvg cc_stop_mindrive the car must have been on at least this many minutes
 //                        (default 3): moving the car on the drive is no trip.
+//   xvg cc_stop_maxdrive keep-warm only after a stop within the first this many
+//                        minutes of the trip (default 15, 0 = no limit) ...
+//   xvg cc_stop_tempdiff ... or, after a longer trip, when the cabin is more than
+//                        this many degrees from the set temperature (default 5).
 //   xvg cc_stop_req      any new value = start a keep-warm now (app button / Siri).
 //
 // Automatic: SOVS_STOP_DELAY_S after the car is switched off, if the rule
@@ -114,6 +118,21 @@ bool OvmsVehicleVWeGolfSovs::StopRuleApplies(time_t wall, float lat, float lon, 
     return false;
 }
 
+// Only within the first cc_stop_maxdrive minutes of a trip, or when the cabin is
+// more than cc_stop_tempdiff degrees from the set temperature. The set
+// temperature is 15.5..29.5 when the car has sent it; below 10 it is unknown
+// and only the trip length counts.
+bool OvmsVehicleVWeGolfSovs::StopTripApplies(int drove_s, float cabin, float setpoint,
+                                             const char** why) {
+    *why = "";
+    int maxdrive = CfgInt("cc_stop_maxdrive", SOVS_STOP_MAXDRIVE_DEF, 0, 600);
+    if (maxdrive == 0 || drove_s <= maxdrive * 60) return true;
+    int diff = CfgInt("cc_stop_tempdiff", SOVS_STOP_TEMPDIFF_DEF, 1, 30);
+    if (setpoint >= 10.0F && fabsf(cabin - setpoint) > (float)diff) return true;
+    *why = "trip longer than cc_stop_maxdrive and the cabin is near the set temperature";
+    return false;
+}
+
 void OvmsVehicleVWeGolfSovs::KeepWarmTick(int now, time_t wall) {
     bool on = StandardMetrics.ms_v_env_on->AsBool();
 
@@ -124,6 +143,7 @@ void OvmsVehicleVWeGolfSovs::KeepWarmTick(int now, time_t wall) {
         m_stop_off_at = now;
         int mindrive = CfgInt("cc_stop_mindrive", SOVS_STOP_MINDRIVE_DEF, 0, 600);
         int drove = (m_stop_on_at >= 0) ? now - m_stop_on_at : 0;
+        m_stop_drove = drove;
         m_stop_armed = CfgBool("cc_stop_on", false) && drove >= mindrive * 60;
     }
     m_stop_prev_on = on;
@@ -170,6 +190,12 @@ void OvmsVehicleVWeGolfSovs::KeepWarmTick(int now, time_t wall) {
     if (!StopRuleApplies(wall, StandardMetrics.ms_v_pos_latitude->AsFloat(),
                          StandardMetrics.ms_v_pos_longitude->AsFloat(),
                          StandardMetrics.ms_v_pos_gpslock->AsBool(), &why)) {
+        ESP_LOGI(TAG, "Keep-warm: not started (%s)", why);
+        m_stop_armed = false;
+        return;
+    }
+    if (!StopTripApplies(m_stop_drove, StandardMetrics.ms_v_env_cabintemp->AsFloat(),
+                         StandardMetrics.ms_v_env_cabinsetpoint->AsFloat(), &why)) {
         ESP_LOGI(TAG, "Keep-warm: not started (%s)", why);
         m_stop_armed = false;
         return;

@@ -94,6 +94,8 @@
 #define SOVS_STOP_WAIT_S          90    // then keep trying this long (busy / car not settled)
 #define SOVS_STOP_RADIUS_DEF      300   // m around a known place (xvg cc_stop_places)
 #define SOVS_STOP_MINDRIVE_DEF    3     // xvg cc_stop_mindrive: car on at least this many min
+#define SOVS_STOP_MAXDRIVE_DEF    15    // xvg cc_stop_maxdrive: longer trips only if the cabin is off
+#define SOVS_STOP_TEMPDIFF_DEF    5     // xvg cc_stop_tempdiff: ... more than this many degrees from the set temp
 
 // --- Cheap-charging plan ---------------------------------------------------------
 #define SOVS_PLAN_MAX_ATTEMPTS    3     // start/stop attempts per plan change
@@ -257,11 +259,13 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     void AutoInit();
     void PublishAutoSettings();
     bool StopRuleApplies(time_t wall, float lat, float lon, bool gps, const char** why);
+    bool StopTripApplies(int drove_s, float cabin, float setpoint, const char** why);
     void KeepWarmTick(int now, time_t wall);
     void PlanTick(int now, time_t wall);
     bool        m_stop_prev_on = false;
     int         m_stop_on_at = -1;
     int         m_stop_off_at = 0;
+    int         m_stop_drove = 0;     // seconds the car was on before the stop
     bool        m_stop_armed = false;
     bool        m_stop_manual = false;
     int         m_stop_manual_at = 0;

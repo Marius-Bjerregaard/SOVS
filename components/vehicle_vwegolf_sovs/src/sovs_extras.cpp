@@ -139,7 +139,16 @@ void OvmsVehicleVWeGolfSovs::IncomingFrameCan3(CAN_frame_t* p_frame) {
         uint8_t type = (f.data.u8[5] >> 2) & 0x3;
         uint8_t plug = (f.data.u8[6] >> 4) & 0x3;
         m_ms_c_plug->SetValue((int)plug);
-        if (in && type == 0) {
+        bool charging = (f.data.u8[3] & 0x20) != 0;
+        if (StandardMetrics.ms_v_env_hvac->AsBool() && !charging) {
+            // Climate running, not charging: the charge type and "grid connected"
+            // both follow the climate on this car (2026-12-16: still "plugged in"
+            // with the climate on, cable out). Only the plug status decides then;
+            // with plug status 0 (init) the last value stands.
+            bool cable = plug >= 2 ||
+                         (plug == 0 && StandardMetrics.ms_v_door_chargeport->AsBool());
+            f.data.u8[5] = (uint8_t)((f.data.u8[5] & ~0x0C) | (cable ? 0x0C : 0x00));
+        } else if (in && type == 0) {
             f.data.u8[5] |= 0x0C;
         } else if (type == 3 && !in &&
                    (plug == 1 || !StandardMetrics.ms_v_door_chargeport->AsBool())) {

@@ -42,6 +42,49 @@ void test_auto() {
     {
         Car c;
         c.cfg("cc_stop_on", "yes");
+        StandardMetrics.ms_v_env_cabinsetpoint->SetValue(21.0F);
+        StandardMetrics.ms_v_env_cabintemp->SetValue(19.0F);
+        drive(c, 20 * 60);
+        c.tick(60);
+        CHECK(!c.v->CmdPending(), "trip over 15 min, cabin within 5 degrees: nothing");
+        StandardMetrics.ms_v_env_cabintemp->SetValue(14.0F);
+        drive(c, 20 * 60);
+        c.tick(30);
+        CHECK(c.v->CmdPending(), "trip over 15 min, cabin 7 degrees below: started");
+    }
+    {
+        Car c;
+        c.cfg("cc_stop_on", "yes");
+        StandardMetrics.ms_v_env_cabinsetpoint->SetValue(21.0F);
+        StandardMetrics.ms_v_env_cabintemp->SetValue(28.0F);
+        drive(c, 20 * 60);
+        c.tick(30);
+        CHECK(c.v->CmdPending(), "trip over 15 min, cabin 7 degrees above: started");
+    }
+    {
+        Car c;
+        c.cfg("cc_stop_on", "yes");
+        StandardMetrics.ms_v_env_cabinsetpoint->SetValue(21.0F);
+        StandardMetrics.ms_v_env_cabintemp->SetValue(21.0F);
+        drive(c, 14 * 60);
+        c.tick(30);
+        CHECK(c.v->CmdPending(), "trip within 15 min, cabin at set temp: started");
+    }
+    {
+        Car c;
+        c.cfg("cc_stop_on", "yes");
+        c.cfg("cc_stop_maxdrive", "0");
+        StandardMetrics.ms_v_env_cabinsetpoint->SetValue(21.0F);
+        StandardMetrics.ms_v_env_cabintemp->SetValue(21.0F);
+        drive(c, 40 * 60);
+        c.tick(30);
+        CHECK(c.v->CmdPending(), "cc_stop_maxdrive 0: no trip limit");
+        StandardMetrics.ms_v_env_cabinsetpoint->SetValue(0.0F);
+        StandardMetrics.ms_v_env_cabintemp->SetValue(0.0F);
+    }
+    {
+        Car c;
+        c.cfg("cc_stop_on", "yes");
         c.cfg("cc_stop_places", "55.6000,12.5000,300");
         StandardMetrics.ms_v_pos_gpslock->SetValue(true);
         StandardMetrics.ms_v_pos_latitude->SetValue(55.6005F);

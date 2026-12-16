@@ -79,6 +79,30 @@ void test_extras() {
         CHECK(!cp(), "type 0 clears it again");
     }
 
+    printf("\n== extras: climate running, no cable ==\n");
+    {
+        Car c;
+        auto cp = [] { return StandardMetrics.ms_v_door_chargeport->AsBool(); };
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x10, 0});
+        CHECK(!cp(), "no cable before the climate");
+        StandardMetrics.ms_v_env_hvac->SetValue(true);
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x1C, 0x00, 0});
+        CHECK(!cp(), "climate on: type 3 + grid bit, plug status init: no cable");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x14, 0x10, 0});
+        CHECK(!cp(), "climate on: type 1 + grid bit, plug status 'no plug': no cable");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x1C, 0x20, 0});
+        CHECK(cp(), "climate on: plug status 'detected': cable in");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x00, 0});
+        CHECK(cp(), "climate on: plug status init after a cable: stands");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x10, 0});
+        CHECK(!cp(), "climate on: unplugged");
+        frame(c, 0x594, {0, 0, 0, 0x20, 0, 0x04, 0x00, 0});
+        CHECK(cp(), "climate on but charging: the charge type counts");
+        StandardMetrics.ms_v_env_hvac->SetValue(false);
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x10, 0});
+        CHECK(!cp(), "climate off, no cable");
+    }
+
     printf("\n== extras: energy charged ==\n");
     {
         Car c;
