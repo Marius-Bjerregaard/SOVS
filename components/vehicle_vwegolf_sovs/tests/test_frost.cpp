@@ -123,9 +123,20 @@ void test_frost() {
         Car c;
         c.v->m_frost_12v_test = 11.6F;
         frost_on(c);
+        c.tick();
+        CHECK(c.v->CmdPending() && c.result() == "climate:on:busy",
+              "12V at 11.6 V: starts the climate instead of a bare wake-up");
+        CHECK(c.v->FrostStateForTest() == "heat", "state heat");
+        CHECK(MyNotify.last_type == "info", "info notification");
+    }
+    {
+        Car c;
+        c.v->m_frost_12v_test = 11.6F;
+        StandardMetrics.ms_v_bat_soc->SetValue(10.0F);
+        frost_on(c);
         size_t nm0 = c.nm_frames();
         c.tick(5);
-        CHECK(c.nm_frames() == nm0, "12V at 11.6 V: no wake-up");
+        CHECK(c.nm_frames() == nm0 && !c.v->CmdPending(), "12V and SOC low: nothing");
         CHECK(c.v->FrostStateForTest() == "low12v", "state low12v");
     }
     {

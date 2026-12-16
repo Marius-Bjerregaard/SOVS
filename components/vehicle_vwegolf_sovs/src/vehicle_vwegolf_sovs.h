@@ -311,6 +311,7 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     void FrostAlert(int now, const char* msg);
     int  FrostInterval(float margin, float rate, float outside) const;
     int  FrostWakesInDay(int now) const;
+    void FrostLogWake(int now);
     float Frost12V() const;
     void PublishFrost();
     bool  m_frost_active = false;

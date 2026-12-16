@@ -15,8 +15,10 @@
 ;      xvg frost_temp     heat at or below this cabin temperature, °C (default 3, -10..15)
 ;      xvg frost_dur      climate run, minutes (default 10)
 ;      xvg frost_minsoc   no heating below this SOC unless the cable is in (default 20)
-;      xvg frost_min12v   no wake-up for a measurement below this 12V reading, V x10
-;                         (default 120 = 12.0 V; only when the module measures it)
+;      xvg frost_min12v   at or below this 12V reading (V x10, default 120 = 12.0 V;
+;                         only when the module measures it) a measurement starts
+;                         the climate instead of a bare wake-up: the DC/DC then
+;                         charges the 12V battery
 ;      xvg frost_max_day  measurement wake-ups per rolling 24 h (default 12); the
 ;                         general wake budget (wake_min_s / wake_max_day) applies too
 ;
@@ -26,7 +28,7 @@
 ;    goes by the margin alone. Always between SOVS_FROST_MIN_S and SOVS_FROST_MAX_S.
 ;
 ;    xvg.frost = "<on|off>|<threshold>|<state>|<cabin>|<reading epoch>|<next epoch>"
-;      state: off | watch | measure | heat | lowsoc | low12v | limit
+;      state: off | watch | measure | heat | lowsoc | low12v (12V and SOC low) | limit
 ;      cabin "" and epochs 0 when unknown.
 */
 
@@ -107,6 +109,12 @@ void OvmsVehicleVWeGolfSovs::FrostAlert(int now, const char* msg) {
     m_frost_alert_at = now;
     ESP_LOGW(TAG, "%s", msg);
     MyNotify.NotifyString("alert", "xvg.climate", msg);
+}
+
+void OvmsVehicleVWeGolfSovs::FrostLogWake(int now) {
+    m_frost_log[m_frost_log_head] = now;
+    m_frost_log_head = (m_frost_log_head + 1) % SOVS_FROST_LOG_SIZE;
+    if (m_frost_log_n < SOVS_FROST_LOG_SIZE) m_frost_log_n++;
 }
 
 int OvmsVehicleVWeGolfSovs::FrostWakesInDay(int now) const {
@@ -259,17 +267,6 @@ void OvmsVehicleVWeGolfSovs::FrostTick(int now, time_t wall) {
     }
 
     // Our own wake-up.
-    float v12 = Frost12V();
-    float min12 = CfgInt("frost_min12v", SOVS_FROST_MIN12V_DEF, 0, 150) * 0.1F;
-    if (v12 > 5.0F && v12 < min12) {
-        m_frost_state = "low12v";
-        char msg[96];
-        snprintf(msg, sizeof(msg), "Frost protection paused: 12V battery at %.1f V", v12);
-        FrostAlert(now, msg);
-        FrostSchedule(now, wall, 2 * 3600);
-        PublishFrost();
-        return;
-    }
     int max_day = CfgInt("frost_max_day", SOVS_FROST_MAX_DAY_DEF, 1, SOVS_FROST_LOG_SIZE);
     WakeVerdict wake = AutoWakeBlocked();
     if (wake == WAKE_TOO_SOON) { PublishFrost(); return; }
@@ -280,11 +277,46 @@ void OvmsVehicleVWeGolfSovs::FrostTick(int now, time_t wall) {
         PublishFrost();
         return;
     }
+
+    // 12V battery low: a bare wake-up would only drain it further. Start the
+    // climate instead: the HV system comes up and the DC/DC charges the 12V
+    // battery, and the cabin reading arrives while it runs (Marius, 2026-12-16).
+    float v12 = Frost12V();
+    float min12 = CfgInt("frost_min12v", SOVS_FROST_MIN12V_DEF, 0, 150) * 0.1F;
+    if (v12 > 5.0F && v12 <= min12) {
+        int   minsoc = CfgInt("frost_minsoc", SOVS_FROST_MINSOC_DEF, 0, 100);
+        float soc    = StandardMetrics.ms_v_bat_soc->AsFloat();
+        char msg[112];
+        if (minsoc > 0 && !PluggedIn() && soc > 0.0F && soc < (float)minsoc) {
+            m_frost_state = "low12v";
+            snprintf(msg, sizeof(msg),
+                     "Frost protection paused: 12V battery at %.1f V and SOC %.0f%% too low for the climate",
+                     v12, soc);
+            FrostAlert(now, msg);
+            FrostSchedule(now, wall, 2 * 3600);
+            PublishFrost();
+            return;
+        }
+        FrostLogWake(now);
+        int dur = CfgInt("frost_dur", SOVS_FROST_DUR_DEF, 1, SOVS_CC_DUR_MAX_MIN);
+        ESP_LOGI(TAG, "Frost protection: 12V at %.1f V, starting the climate instead of a bare wake-up", v12);
+        if (ClimateControl(true, FROST) != Success) {
+            FrostSchedule(now, wall, SOVS_FROST_MIN_S);
+            PublishFrost();
+            return;
+        }
+        m_frost_state = "heat";
+        snprintf(msg, sizeof(msg), "Frost protection: 12V battery at %.1f V, running the climate for %d min to charge it",
+                 v12, dur);
+        MyNotify.NotifyString("info", "xvg.climate", msg);
+        FrostSchedule(now, wall, dur * 60 + SOVS_FROST_AFTER_HEAT_S);
+        PublishFrost();
+        return;
+    }
+
     ESP_LOGI(TAG, "Frost protection: waking the car to read the cabin temperature");
     WakeNote();
-    m_frost_log[m_frost_log_head] = now;
-    m_frost_log_head = (m_frost_log_head + 1) % SOVS_FROST_LOG_SIZE;
-    if (m_frost_log_n < SOVS_FROST_LOG_SIZE) m_frost_log_n++;
+    FrostLogWake(now);
     m_frost_state = "measure";
     if (!OvmsVehicleVWeGolf::WakeKcanBus()) {
         m_frost_fails++;
