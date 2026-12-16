@@ -39,6 +39,7 @@ OvmsVehicleVWeGolfSovs::OvmsVehicleVWeGolfSovs() {
     m_hvac_last = StandardMetrics.ms_v_env_hvac->AsBool();
     ExtrasInit();
     AutoInit();
+    FrostInit();
     PublishSettings();
 }
 
@@ -390,6 +391,7 @@ void OvmsVehicleVWeGolfSovs::Ticker1(uint32_t ticker) {
         time_t wall = time(NULL);
         KeepWarmTick(now, wall);
         PlanTick(now, wall);
+        FrostTick(now, wall);
     }
 
     // An event the instant climate starts or stops, from any source (app, the

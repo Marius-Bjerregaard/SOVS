@@ -14,6 +14,7 @@
 ;        auto-stop after N minutes, and automatic restart when the car ends its
 ;        own (about 10 min) run before that                 xvg.cc.end / xvg.cc.duration
 ;      * events xvg.climate.on / xvg.climate.off (push server trigger)
+;      * frost protection: scheduled cabin readings, heating near freezing (sovs_frost.cpp)
 */
 
 #ifndef __VEHICLE_VWEGOLF_SOVS_H__
@@ -97,6 +98,23 @@
 #define SOVS_STOP_MAXDRIVE_DEF    15    // xvg cc_stop_maxdrive: longer trips only if the cabin is off
 #define SOVS_STOP_TEMPDIFF_DEF    5     // xvg cc_stop_tempdiff: ... more than this many degrees from the set temp
 
+// --- Frost protection (sovs_frost.cpp) ------------------------------------------
+#define SOVS_FROST_TEMP_DEF       3     // xvg frost_temp: heat at or below (°C)
+#define SOVS_FROST_DUR_DEF        10    // xvg frost_dur: climate run (min)
+#define SOVS_FROST_MINSOC_DEF     20    // xvg frost_minsoc (%), cable in: no limit
+#define SOVS_FROST_MIN12V_DEF     120   // xvg frost_min12v (V x10)
+#define SOVS_FROST_MAX_DAY_DEF    12    // xvg frost_max_day: measurement wake-ups per 24 h
+#define SOVS_FROST_LOG_SIZE       48
+#define SOVS_FROST_MIN_S          (20 * 60)   // shortest time between measurements
+#define SOVS_FROST_MAX_S          (4 * 3600)  // longest
+#define SOVS_FROST_AFTER_HEAT_S   (30 * 60)   // look again this long after a run / a drive
+#define SOVS_FROST_RATE_GAP_S     (15 * 60)   // readings at least this far apart for a cooling rate
+#define SOVS_FROST_MIN_RATE       0.2F        // °C/h; slower = no usable trend
+#define SOVS_FROST_WAIT_S         30          // wait this long for a reading after a wake-up
+#define SOVS_FROST_BUS_IDLE_S     15          // no KCAN frame this long = bus asleep
+#define SOVS_FROST_FRESH_S        120         // a reading this old still counts
+#define SOVS_FROST_ALERT_S        (12 * 3600) // the same kind of alert at most this often
+
 // --- Cheap-charging plan ---------------------------------------------------------
 #define SOVS_PLAN_MAX_ATTEMPTS    3     // start/stop attempts per plan change
 #define SOVS_PLAN_RETRY_S         60    // seconds between attempts
@@ -117,7 +135,7 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     ~OvmsVehicleVWeGolfSovs();
 
     // Who asked for a command. Everything but MANUAL is "automatic".
-    enum Origin : uint8_t { MANUAL = 0, AUTO_STOP, RESTART, TIMER, KEEPWARM, PLAN };
+    enum Origin : uint8_t { MANUAL = 0, AUTO_STOP, RESTART, TIMER, KEEPWARM, PLAN, FROST };
     enum Op : uint8_t { OP_NONE = 0, OP_CLIMATE, OP_CHARGE, OP_CLIMIT, OP_WAKEUP };
     enum WakeVerdict : uint8_t { WAKE_OK = 0, WAKE_TOO_SOON, WAKE_DAY_LIMIT };
 
@@ -162,9 +180,14 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     void  LocalTimeForTest(time_t t) { PublishLocalTime(t); }
     void  PlanPausedForTest(bool p) { m_plan_paused = p; }
     void  AutoTickForTest(int now, time_t wall) { KeepWarmTick(now, wall); PlanTick(now, wall); }
+    void  FrostTickForTest(int now, time_t wall) { FrostTick(now, wall); }
     bool  StopRuleForTest(time_t wall, float lat, float lon, bool gps) {
         const char* why; return StopRuleApplies(wall, lat, lon, gps, &why);
     }
+    float m_frost_12v_test = 0.0F;   // the module's 12V reading in host tests
+    float FrostRateForTest() const { return m_frost_rate; }
+    int   FrostNextInForTest() const { return m_frost_next_at - Now(); }
+    std::string FrostStateForTest() const { return m_frost_state; }
     // Tests drive the automatic features with their own clock.
     bool  m_auto_tick_off = false;
     bool CmdPending() const { return m_cmd.op != OP_NONE; }
@@ -276,6 +299,45 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     int         m_plan_attempt_at = 0;
     OvmsMetricString* m_ms_cc_stop = nullptr;   // xvg.cc.stop "<on>|<dur>|<windows>|<places>"
     OvmsMetricString* m_ms_c_plan = nullptr;    // xvg.c.plan none | charge | pause
+
+    // --- frost protection (sovs_frost.cpp) ---
+    void FrostInit();
+    void FrostFrame(const CAN_frame_t* p_frame);
+    void FrostTick(int now, time_t wall);
+    void FrostSample(int now, time_t wall);
+    void FrostDecide(int now, time_t wall);
+    void FrostHeat(int now, time_t wall);
+    void FrostSchedule(int now, time_t wall, int in_s);
+    void FrostAlert(int now, const char* msg);
+    int  FrostInterval(float margin, float rate, float outside) const;
+    int  FrostWakesInDay(int now) const;
+    float Frost12V() const;
+    void PublishFrost();
+    bool  m_frost_active = false;
+    float m_frost_thr = SOVS_FROST_TEMP_DEF;
+    std::string m_frost_state = "off";
+    volatile int      m_frost_kcan_rx_at = -1000;   // last KCAN frame (monotonic s)
+    volatile unsigned m_frost_cabin_rx = 0;         // cabin temperature frames received
+    unsigned m_frost_cabin_seen = 0;
+    bool  m_frost_have_sample = false;
+    float m_frost_sample = 0.0F;      // latest cabin reading
+    int   m_frost_sample_last = 0;
+    long  m_frost_sample_epoch = 0;
+    int   m_frost_anchor_at = -1;     // older quiet reading for the cooling rate
+    float m_frost_anchor = 0.0F;
+    float m_frost_rate = 0.0F;        // °C/h cooling, 0 = unknown
+    volatile float m_frost_outside = 0.0F;     // outside sensor (0x5E1), latest
+    volatile bool  m_frost_have_outside = false;
+    int   m_frost_next_at = 0;
+    long  m_frost_next_epoch = 0;
+    int   m_frost_wake_until = 0;     // waiting for a reading until (0 = not waiting)
+    int   m_frost_fails = 0;
+    bool  m_frost_heat_notified = false;
+    int   m_frost_alert_at = -SOVS_FROST_ALERT_S;
+    int   m_frost_log[SOVS_FROST_LOG_SIZE] = {};
+    int   m_frost_log_n = 0;
+    int   m_frost_log_head = 0;
+    OvmsMetricString* m_ms_frost = nullptr;     // xvg.frost
 
     // --- wake budget ---
     int m_wake_log[SOVS_WAKE_LOG_SIZE] = {};

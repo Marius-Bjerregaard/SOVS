@@ -18,6 +18,7 @@ extern int tests_passed;
 struct Car {
     OvmsVehicleVWeGolfSovs* v;
     int now = 1000;
+    bool bus = true;   // false: the comfort bus is asleep (no frames)
 
     Car() {
         g_metrics    = MetricStore{};
@@ -38,11 +39,13 @@ struct Car {
             now++;
             g_tick_count += 1000;
             StandardMetrics.ms_m_monotonic->SetValue(now);
-            CAN_frame_t f{};
-            f.MsgID = 0x7FE;
-            f.origin = v->m_can3;
-            f.FIR.B.DLC = 8;
-            v->IncomingFrameCan3(&f);
+            if (bus) {
+                CAN_frame_t f{};
+                f.MsgID = 0x7FE;
+                f.origin = v->m_can3;
+                f.FIR.B.DLC = 8;
+                v->IncomingFrameCan3(&f);
+            }
             v->TickForTest();
         }
     }

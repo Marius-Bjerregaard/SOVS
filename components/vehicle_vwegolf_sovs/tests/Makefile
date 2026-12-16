@@ -16,11 +16,13 @@ SRC := $(UP)/tests/mock/mock_ovms.cpp \
        ../src/sovs_climate.cpp \
        ../src/sovs_extras.cpp \
        ../src/sovs_auto.cpp \
+       ../src/sovs_frost.cpp \
        test_main.cpp \
        test_commands.cpp \
        test_climate_run.cpp \
        test_extras.cpp \
-       test_auto.cpp
+       test_auto.cpp \
+       test_frost.cpp
 
 all: test
 

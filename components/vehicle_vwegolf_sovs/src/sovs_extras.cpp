@@ -120,6 +120,7 @@ void OvmsVehicleVWeGolfSovs::ExtrasInit() {
 // Extra decoding (CAN RX task: metrics and plain values only, no flash writes)
 // ---------------------------------------------------------------------------
 void OvmsVehicleVWeGolfSovs::IncomingFrameCan3(CAN_frame_t* p_frame) {
+    FrostFrame(p_frame);
     if (p_frame->FIR.B.FF == CAN_frame_std && p_frame->MsgID == 0x594) {
         // The official code takes "cable in" (v.d.cp) from the charge type in
         // d[5] bits 2-3, which is 0 as soon as the car stops asking for power: after

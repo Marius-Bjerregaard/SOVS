@@ -44,6 +44,7 @@ void OvmsVehicleVWeGolfSovs::RunConfirmedOn(int now, Origin origin) {
     m_run.activated_at = now;
     int dur = (origin == KEEPWARM) ? CfgInt("cc_stop_dur", SOVS_STOP_DUR_DEF, 0, SOVS_CC_DUR_MAX_MIN)
             : (origin == TIMER)    ? CfgInt("cc_dur_timer", 0, 0, SOVS_CC_DUR_MAX_MIN)
+            : (origin == FROST)    ? CfgInt("frost_dur", SOVS_FROST_DUR_DEF, 1, SOVS_CC_DUR_MAX_MIN)
                                    : CfgInt("cc_dur_manual", 0, 0, SOVS_CC_DUR_MAX_MIN);
     if (dur > 0) {
         m_run.dur_min     = dur;
