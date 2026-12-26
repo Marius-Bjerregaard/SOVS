@@ -19,6 +19,25 @@ static void soe(Car& c, float kwh) {
     frame(c, 0x5CA, {0, (uint8_t)((raw & 0x0F) << 4), (uint8_t)((raw >> 4) & 0x7F), 0, 0, 0, 0, 0});
 }
 
+// 0x5CA with energy left and full energy (kWh, 50 Wh steps).
+static void soe_full(Car& c, float kwh, float full) {
+    uint16_t raw = (uint16_t)lroundf(kwh * 20.0F), max = (uint16_t)lroundf(full * 20.0F);
+    frame(c, 0x5CA, {0, (uint8_t)((raw & 0x0F) << 4), (uint8_t)((raw >> 4) & 0x7F), 0,
+                     (uint8_t)(max & 0xFF), (uint8_t)((max >> 8) & 0x07), 0, 0});
+}
+
+// 0x5A2 on FCAN with the given raw capacity (0.2 Ah steps), other bits set.
+static void cap_ah(Car& c, uint16_t raw) {
+    CAN_frame_t f{};
+    f.MsgID = 0x5A2;
+    f.origin = c.v->m_can2;
+    f.FIR.B.DLC = 8;
+    f.data.u8[2] = (uint8_t)(0x7F | ((raw & 1) << 7));
+    f.data.u8[3] = (uint8_t)(raw >> 1);
+    f.data.u8[4] = (uint8_t)(0xFC | ((raw >> 9) & 0x03));
+    c.v->IncomingFrameCan2(&f);
+}
+
 static float num(const char* name) { return (float)g_metrics.numbers[name]; }
 
 void test_extras() {
@@ -54,6 +73,33 @@ void test_extras() {
         soe(c, 12.0F);
         c.tick(SOVS_CAP_SAVE_SECS + 2);
         CHECK(MyConfig.GetParamValueInt("xvg", "cap_est", 0) == 20000, "capacity estimate saved to config");
+    }
+
+    printf("\n== extras: state of health ==\n");
+    {
+        Car c;
+        StandardMetrics.ms_v_bat_soc->SetValue(90.0F);
+        soe(c, 17.0F);
+        CHECK(c.v->SohForTest() == 0.0F, "no SOH from energy / SOC");
+
+        soe_full(c, 17.0F, 18.0F);
+        CHECK(c.v->SohForTest() == 85.0F, "0x5CA full energy gives the SOH (18.0 of 21.2 kWh)");
+        CHECK(fabsf(num("xvg.b.capacity") - 18.0F) < 0.01F, "... and xvg.b.capacity");
+        StandardMetrics.ms_v_bat_soc->SetValue(35.0F);
+        soe_full(c, 4.5F, 18.0F);
+        CHECK(c.v->SohForTest() == 85.0F && fabsf(num("xvg.b.capacity") - 18.0F) < 0.01F,
+              "driven down to 35 %: SOH and capacity unchanged");
+
+        cap_ah(c, 0);
+        cap_ah(c, 0x7FF);
+        CHECK(c.v->SohForTest() == 85.0F, "0x5A2 with 0 / fill pattern ignored");
+        cap_ah(c, 330);
+        CHECK(fabsf(num("xvg.b.cap.ah") - 66.0F) < 0.01F, "0x5A2 capacity in Ah");
+        CHECK(c.v->SohForTest() == 88.0F, "0x5A2 gives the SOH (66 of 75 Ah)");
+        soe_full(c, 4.5F, 18.0F);
+        CHECK(c.v->SohForTest() == 88.0F, "0x5CA does not override 0x5A2");
+        cap_ah(c, 385);
+        CHECK(c.v->SohForTest() == 100.0F, "limited to 100 %");
     }
 
     printf("\n== extras: charge type 3 in 0x594 is not a cable ==\n");

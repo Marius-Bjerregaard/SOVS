@@ -21,11 +21,17 @@ Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
 - **FCAN is `can2`** (the T-Call's MCP2515, listen-only, config `xvg fcan`,
   default yes). On this car the BMS frame `0x191` (pack current/voltage) is only
   on FCAN; without it charge power and current are 0. The layer decodes only
-  `0x191` from it (as upstream does on KCAN) and estimates `v.c.current` at the
+  `0x191` (as upstream does on KCAN) and `0x5A2` from it and estimates `v.c.current` at the
   wall from the power (`xvg ac_voltage` 230, `xvg ac_eff` 92 %). The MCP2515
   driver is on in `config/sdkconfig`; its second, pin-less `can3` probes absent
   and the alias replaces the name anyway. PSRAM's extra SPI host is HSPI so the
   MCP2515 keeps VSPI.
+- SOH (`v.b.soh`): only from the BMS's own capacity, `0x5A2` (Ah, FCAN) or else
+  `0x5CA` bits 32-42 (kWh), never from energy / SOC (that follows the charge
+  level). Not confirmed on the car yet: check `xvg.b.cap.ah`, `xvg.b.cap.kwh` and
+  `xvg.b.soh.source`. Newer upstream reads it by UDS (`0x74CB`, `0x51E0` at
+  `0x7E5`), but on the OBD CAN, which this board has no bus for; its FCAN
+  hardware filter also drops `0x5A2`, so look here when moving the submodule.
 - "Cable in" (`v.d.cp`): upstream reads it from the charge type in `0x594`
   d[5], which drops to 0 when a charge is stopped. The layer also reads the plug
   status (d[6] bits 4-5, raw in `xvg.c.plug`) and "grid connected" (d[5] bit 4).
