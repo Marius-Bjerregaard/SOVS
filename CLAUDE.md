@@ -29,6 +29,15 @@ Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
   so the MCP2515 keeps VSPI.
 - **`xvg obd.enable` must stay off.** Upstream's OBD diagnostics use `can1`, the
   comfort bus on this board; the layer switches the setting off again.
+- SOH (`v.b.soh`): only from the full energy in `0x5CA` bits 32-42 (kWh), never
+  from energy / SOC (that follows the charge level). It moves with the
+  temperature, so it is smoothed over weeks and logged with the temperature
+  (`XVG-LOG-SOH`). This car (24 kWh, J840 5QE915227M) does not send `0x5A2`.
+  `v.b.temp` is the coldest sensor, `xvg.b.temp.avg` the average.
+- Capacity in Ah may be readable by UDS (`0x7E5`, DID `0x74CB`), untested on this
+  car, and only on the OBD CAN, which this board has no bus for. Cell voltages
+  (DID `0x1E40`-`0x1E97`) are raw / 4096 V on this car, not mV above 1 V as in
+  official OVMS, so upstream's cell reading does not fit it.
 - "Cable in" (`v.d.cp`) is upstream's, from the plug status in `0x594` d[6] bits
   4-5 (checked against a charge captured on this car, 2026-12-27). Raw in `xvg.c.plug`.
 - **One command at a time.** Upstream refuses a second climate/charge/current

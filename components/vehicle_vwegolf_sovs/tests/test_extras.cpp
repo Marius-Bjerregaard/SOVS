@@ -19,6 +19,13 @@ static void soe(Car& c, float kwh) {
     frame(c, 0x5CA, {0, (uint8_t)((raw & 0x0F) << 4), (uint8_t)((raw >> 4) & 0x7F), 0, 0, 0, 0, 0});
 }
 
+// 0x5CA with energy left and full energy (kWh, 50 Wh steps).
+static void soe_full(Car& c, float kwh, float full) {
+    uint16_t raw = (uint16_t)lroundf(kwh * 20.0F), max = (uint16_t)lroundf(full * 20.0F);
+    frame(c, 0x5CA, {0, (uint8_t)((raw & 0x0F) << 4), (uint8_t)((raw >> 4) & 0x7F), 0,
+                     (uint8_t)(max & 0xFF), (uint8_t)((max >> 8) & 0x07), 0, 0});
+}
+
 static float num(const char* name) { return (float)g_metrics.numbers[name]; }
 
 void test_extras() {
@@ -54,6 +61,73 @@ void test_extras() {
         soe(c, 12.0F);
         c.tick(SOVS_CAP_SAVE_SECS + 2);
         CHECK(MyConfig.GetParamValueInt("xvg", "cap_est", 0) == 20000, "capacity estimate saved to config");
+    }
+
+    printf("\n== extras: state of health ==\n");
+    {
+        const time_t t0 = 1798383600;   // 2026-12-27
+        const int day = 86400;
+        Car c;
+        StandardMetrics.ms_v_bat_soc->SetValue(90.0F);
+        soe(c, 15.5F);
+        c.v->SohTickForTest(t0);
+        CHECK(c.v->SohForTest() == 0.0F, "no SOH from energy / SOC");
+        frame(c, 0x5CA, {0, 0xF0, 0x7F, 0xFF, 0xFE, 0x07, 0, 0});
+        c.v->SohTickForTest(t0);
+        CHECK(c.v->SohForTest() == 0.0F, "start-up pattern (102.3 kWh) ignored");
+
+        // As logged on this car, 68 % and 11.5 degC average.
+        StandardMetrics.ms_v_bat_soc->SetValue(68.0F);
+        frame(c, 0x59E, {0, 0, 0x64, 0, 0, 0, 0x67, 0});
+        soe_full(c, 11.75F, 17.8F);
+        c.v->SohTickForTest(1000);
+        CHECK(c.v->SohForTest() == 0.0F, "no sample before the clock is set");
+        soe_full(c, 11.75F, 17.8F);
+        c.v->SohTickForTest(t0);
+        CHECK(c.v->SohForTest() == 84.0F, "first sample: 17.8 of 21.2 kWh = 84 %");
+        CHECK(fabsf(num("xvg.b.capacity") - 17.8F) < 0.01F, "xvg.b.capacity is the full energy");
+        CHECK(fabsf(num("xvg.b.temp.avg") - 11.5F) < 0.01F, "0x59E d[6] = average temperature");
+        CHECK(MyNotify.last_type == "data" &&
+              MyNotify.last_value == "XVG-LOG-SOH,1,63072000,17.80,11.5,68.0,17.800,84",
+              "logged with temperature and SOC");
+
+        StandardMetrics.ms_v_bat_soc->SetValue(30.0F);
+        soe_full(c, 4.9F, 17.8F);
+        c.v->SohTickForTest(t0 + day);
+        CHECK(c.v->SohForTest() == 84.0F, "driven down to 30 %: SOH unchanged");
+
+        int logged = MyNotify.count;
+        soe_full(c, 4.9F, 18.5F);
+        c.v->SohTickForTest(t0 + day + 3600);
+        CHECK(MyNotify.count == logged && fabsf(num("xvg.b.cap.avg") - 17.8F) < 0.001F,
+              "no new sample within 6 hours");
+        c.v->SohTickForTest(t0 + 2 * day);
+        CHECK(MyNotify.count == logged, "no sample without a new frame");
+
+        soe_full(c, 4.9F, 18.5F);
+        c.v->SohTickForTest(t0 + 60 * day);
+        CHECK(c.v->SohForTest() == 84.0F && fabsf(num("xvg.b.cap.avg") - 17.83F) < 0.011F,
+              "one warm reading after a long pause hardly moves it");
+        for (int d = 61; d <= 81; d++) {
+            soe_full(c, 4.9F, 18.5F);
+            c.v->SohTickForTest(t0 + d * day);
+        }
+        CHECK(fabsf(num("xvg.b.cap.avg") - 18.25F) < 0.02F, "after 3 weeks about 63 % of the way");
+
+        OvmsVehicleVWeGolfSovs v2;
+        CHECK(v2.SohForTest() == c.v->SohForTest(), "SOH kept over a restart");
+    }
+    {
+        Car c;
+        CAN_frame_t f{};
+        f.origin = c.v->m_can2;
+        f.FIR.B.DLC = 8;
+        f.MsgID = 0x5CA;   // 11.75 of 17.8 kWh
+        const uint8_t e[8] = {0, 0xB0, 0x0E, 0, 0x64, 0x01, 0, 0};
+        for (int i = 0; i < 8; i++) f.data.u8[i] = e[i];
+        c.v->IncomingFrameCan2(&f);
+        c.v->SohTickForTest(1798383600);
+        CHECK(c.v->SohForTest() == 84.0F, "SOH from FCAN too (comfort bus asleep while charging)");
     }
 
     printf("\n== extras: cable from the plug status in 0x594 ==\n");
