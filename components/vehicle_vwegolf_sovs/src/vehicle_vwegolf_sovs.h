@@ -71,25 +71,27 @@
 #define SOVS_WARN_WINDOW_DEF      10    // xvg warn_window_min: car off, a window open
 
 // --- Battery extras -------------------------------------------------------------
-// 0x5CA (BMS_07) has the energy LEFT in the pack (SOE) and the energy a full pack
-// holds. 0x5A2 (BMS_04, FCAN only) has the pack capacity in Ah.
-// SOH comes only from the BMS's own capacity values, never from SOE / SOC: that
-// quotient follows the charge level (the two have different zero points), so the
-// SOH fell while driving and rose while charging.
-//   1. 0x5A2 capacity / xvg bat_nominal_ah (default 75 Ah, a new 2016 pack)
-//   2. until 0x5A2 is seen: 0x5CA full energy / xvg bat_nominal (kWh x10,
-//      default 212 = 21.2 kWh usable)
-// Which one is in use: xvg.b.soh.source. A value outside SOVS_SOH_MIN..MAX % of
-// nominal is not used (0 or a fill pattern from a BMS that does not send it).
-// Signal layouts are from VW's MLBevo DBC, whose 0x5CA energy field, 0x59E and
-// 0x191 match this car; the two capacity fields are not confirmed on it yet.
-// xvg.b.capacity is the 0x5CA full energy, or SOE / SOC (above SOVS_CAP_MIN_SOC,
-// smoothed) if the BMS does not send it.
+// 0x5CA has the energy LEFT in the pack (SOE) and, in bits 32-42, the energy a
+// full pack holds. The latter is the only source of the SOH: never SOE / SOC,
+// because that quotient follows the charge level (the two have different zero
+// points), so the SOH fell while driving and rose while charging.
+// The full energy also moves a little with the pack temperature (17.80 kWh at
+// 10-14 degC, 18.4-18.5 kWh in earlier logs of this car), so the SOH is smoothed
+// over weeks: a sample every SOVS_SOH_SAMPLE_S while the car sends it, weighted by
+// the time since the one before (at most SOVS_SOH_GAP_S, so that one reading after
+// a long pause does not decide). Kept in the config (xvg soh_wh, soh_time).
+// SOH = smoothed full energy / xvg bat_nominal (kWh x10, default 212 = 21.2 kWh
+// usable for a new 2016 car). Values outside SOVS_SOH_MIN..MAX % of it are not used
+// (start-up fill pattern). xvg soh_days = time constant of the smoothing.
+// xvg.b.capacity is the unsmoothed full energy, or SOE / SOC (above
+// SOVS_CAP_MIN_SOC, smoothed) if the BMS does not send it.
 #define SOVS_CAP_MIN_SOC          30.0F
 #define SOVS_BAT_NOMINAL_DEF      212
-#define SOVS_BAT_NOMINAL_AH_DEF   75
 #define SOVS_SOH_MIN              40.0F
 #define SOVS_SOH_MAX              115.0F
+#define SOVS_SOH_DAYS_DEF         21
+#define SOVS_SOH_SAMPLE_S         (6 * 3600)
+#define SOVS_SOH_GAP_S            (24 * 3600)
 #define SOVS_CAP_SAVE_SECS        3600  // persist the estimate at most this often...
 #define SOVS_CAP_SAVE_DELTA       0.1F  // ...and only when it moved this much (kWh)
 
@@ -191,6 +193,7 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     float SoeForTest() const { return m_soe; }
     float CapEstForTest() const { return m_cap_est; }
     float SohForTest() const { return m_soh; }
+    void  SohTickForTest(time_t wall) { SohTick(wall); }
     float ChargeKwhForTest() const { return m_chg_kwh; }
     void  LocalTimeForTest(time_t t) { PublishLocalTime(t); }
     void  PlanPausedForTest(bool p) { m_plan_paused = p; }
@@ -265,8 +268,8 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     void PublishLocalTime(time_t wall);
     void LockFromDoors(const CAN_frame_t* p_frame);
     void Bms191(const uint8_t* d);
-    void BmsCapacityAh(const CAN_frame_t* p_frame);
-    bool SetSoh(float value, float nominal, const char* source);
+    void SohTick(time_t wall);
+    void PublishSoh();
     void ChargeFromPack();
     static bool CableIn594(const uint8_t* d);
     OvmsMetricInt*   m_ms_c_plug = nullptr;        // xvg.c.plug: 0x594 plug status, raw 0..3
@@ -279,7 +282,12 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     float m_cap_est = 0.0F;           // smoothed full-capacity estimate (kWh)
     float m_cap_saved = 0.0F;
     bool  m_cap_bms = false;          // m_cap_est is the BMS's own value (0x5CA)
-    bool  m_soh_ah = false;           // 0x5A2 capacity seen: it decides the SOH
+    float m_full = 0.0F;              // last plausible full energy from 0x5CA (kWh)
+    volatile bool m_full_new = false; // ...received since the last tick
+    float m_soh_kwh = 0.0F;           // full energy smoothed over weeks, 0 = none yet
+    time_t m_soh_time = 0;            // wall clock of its last sample
+    float m_temp_avg = 0.0F;          // average pack temperature from 0x59E (degC)
+    bool  m_temp_seen = false;
     float m_soh = 0.0F;               // last v.b.soh (%), 0 = none yet
     int   m_cap_saved_at = -SOVS_CAP_SAVE_SECS;
     bool  m_chg_active = false;       // v.c.kwh: energy added in this charge
@@ -295,9 +303,9 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     int   m_clock_last_min = -1;
     OvmsMetricFloat*  m_ms_b_energy = nullptr;    // xvg.b.energy (kWh left)
     OvmsMetricFloat*  m_ms_b_capacity = nullptr;  // xvg.b.capacity (kWh, estimated full)
-    OvmsMetricFloat*  m_ms_b_cap_ah = nullptr;    // xvg.b.cap.ah (Ah, 0x5A2 as received)
     OvmsMetricFloat*  m_ms_b_cap_kwh = nullptr;   // xvg.b.cap.kwh (kWh, 0x5CA full energy as received)
-    OvmsMetricString* m_ms_b_soh_src = nullptr;   // xvg.b.soh.source: "0x5A2", "0x5CA" or ""
+    OvmsMetricFloat*  m_ms_b_cap_avg = nullptr;   // xvg.b.cap.avg (kWh, smoothed over weeks: the SOH)
+    OvmsMetricFloat*  m_ms_b_temp_avg = nullptr;  // xvg.b.temp.avg (degC, average of the pack)
     OvmsMetricFloat*  m_ms_b_12v = nullptr;       // xvg.b.12v (V, the car's own reading)
     OvmsMetricString* m_ms_localtime = nullptr;   // xvg.m.localtime
 

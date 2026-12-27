@@ -6,7 +6,7 @@
 ;      * the comfort bus on this board's can1 (see SovsKcanAlias),
 ;      * xvg.b.energy / xvg.b.capacity / v.c.kwh from the pack's energy
 ;        content (0x5CA),
-;      * v.b.soh / v.b.cac from the BMS's own capacity (0x5A2, else 0x5CA),
+;      * v.b.soh from the pack's full energy (0x5CA), over weeks,
 ;      * xvg.b.12v / v.b.12v.current from the car's DC/DC frame (0x3B1),
 ;      * v.e.handbrake from 0x3DC,
 ;      * v.e.locked from the door locks when 0x583 has no locking mode (this car),
@@ -95,9 +95,9 @@ static void Notify(const char* type, const char* subtype, const char* text) {
 void OvmsVehicleVWeGolfSovs::ExtrasInit() {
     m_ms_b_energy   = InitFloat("xvg.b.energy");
     m_ms_b_capacity = InitFloat("xvg.b.capacity");
-    m_ms_b_cap_ah   = InitFloat("xvg.b.cap.ah");
     m_ms_b_cap_kwh  = InitFloat("xvg.b.cap.kwh");
-    m_ms_b_soh_src  = MyMetrics.InitString("xvg.b.soh.source", SM_STALE_NONE, "");
+    m_ms_b_cap_avg  = InitFloat("xvg.b.cap.avg");
+    m_ms_b_temp_avg = InitFloat("xvg.b.temp.avg");
     m_ms_b_12v      = InitFloat("xvg.b.12v");
     m_ms_localtime  = MyMetrics.InitString("xvg.m.localtime", SM_STALE_NONE, "");
     // The official module's own door lock metrics (see LockFromDoors).
@@ -117,6 +117,15 @@ void OvmsVehicleVWeGolfSovs::ExtrasInit() {
     // is can2 (xvg kcan_bus 2).
     if (CfgBool("fcan", true) && CfgInt("kcan_bus", 1, 1, 3) != 2)
         RegisterCanBus(2, CAN_MODE_LISTEN, CAN_SPEED_500KBPS);
+
+    // Smoothed full energy behind the SOH, from an earlier run.
+    m_soh_kwh  = (float)MyConfig.GetParamValueInt("xvg", "soh_wh", 0) / 1000.0F;
+    m_soh_time = (time_t)MyConfig.GetParamValueInt("xvg", "soh_time", 0);
+    if (m_soh_kwh < 5.0F || m_soh_kwh > 40.0F || m_soh_time < SOVS_CLOCK_MIN_EPOCH) {
+        m_soh_kwh  = 0.0F;
+        m_soh_time = 0;
+    }
+    PublishSoh();
 
     // Capacity estimate saved by an earlier run (Wh).
     int wh = MyConfig.GetParamValueInt("xvg", "cap_est", 0);
@@ -193,7 +202,8 @@ void OvmsVehicleVWeGolfSovs::IncomingFrameCan3(CAN_frame_t* p_frame) {
                 m_cap_bms = true;
                 m_cap_est = full;
                 m_ms_b_capacity->SetValue(roundf(m_cap_est * 10.0F) / 10.0F);
-                if (!m_soh_ah) SetSoh(full, nominal, "0x5CA");
+                m_full = full;
+                m_full_new = true;
             } else if (!m_cap_bms && soc >= SOVS_CAP_MIN_SOC && soc <= 100.0F && soe > 1.0F) {
                 // Good enough for a charge time estimate, not for the SOH.
                 float cap = soe * 100.0F / soc;
@@ -202,8 +212,11 @@ void OvmsVehicleVWeGolfSovs::IncomingFrameCan3(CAN_frame_t* p_frame) {
             }
             break;
         }
-        case 0x5A2:    // in case a car has it on the comfort bus
-            BmsCapacityAh(p_frame);
+        case 0x59E:    // pack temperature: d[2] coldest sensor (v.b.temp), d[6] average
+            if (p_frame->FIR.B.DLC < 7 || d[6] >= 0xFE) break;   // start-up sentinel
+            m_temp_avg = (float)d[6] * 0.5F - 40.0F;
+            m_temp_seen = true;
+            m_ms_b_temp_avg->SetValue(m_temp_avg);
             break;
         case 0x3B1: {  // DC/DC: 12 V battery current and voltage
             uint16_t lv_i = ((uint16_t)(d[1] >> 4) & 0x0F) | ((uint16_t)(d[2] & 0x3F) << 4);
@@ -258,41 +271,57 @@ bool OvmsVehicleVWeGolfSovs::CableIn594(const uint8_t* d) {
     return (d[5] & 0x10) != 0 || ((d[6] >> 4) & 0x3) >= 2;
 }
 
-// FCAN. Only the BMS frames 0x191 and 0x5A2 are used; everything else FCAN carries
-// is read from the comfort bus by the official code (two sources for one metric
-// would fight).
+// FCAN. Only the BMS frame is used; everything else FCAN carries is read from the
+// comfort bus by the official code (two sources for one metric would fight).
 void OvmsVehicleVWeGolfSovs::IncomingFrameCan2(CAN_frame_t* p_frame) {
-    if (p_frame->FIR.B.FF != CAN_frame_std) return;
-    if (p_frame->MsgID == 0x5A2) {
-        BmsCapacityAh(p_frame);
-        return;
-    }
-    if (p_frame->MsgID != 0x191) return;
+    if (p_frame->FIR.B.FF != CAN_frame_std || p_frame->MsgID != 0x191) return;
     Bms191(p_frame->data.u8);
     ChargeFromPack();
 }
 
-// v.b.soh from a capacity the BMS reports. False (nothing set) if implausible.
-bool OvmsVehicleVWeGolfSovs::SetSoh(float value, float nominal, const char* source) {
-    if (!SohPlausible(value, nominal)) return false;
-    m_soh = roundf(value * 100.0F / nominal);
+// v.b.soh and xvg.b.cap.avg from the smoothed full energy.
+void OvmsVehicleVWeGolfSovs::PublishSoh() {
+    float nominal = (float)MyConfig.GetParamValueInt("xvg", "bat_nominal",
+                                                     SOVS_BAT_NOMINAL_DEF) / 10.0F;
+    if (!SohPlausible(m_soh_kwh, nominal)) return;
+    m_soh = roundf(m_soh_kwh * 100.0F / nominal);
     if (m_soh > 100.0F) m_soh = 100.0F;
     SOVS_STD_SET(ms_v_bat_soh, m_soh);
-    m_ms_b_soh_src->SetValue(source);
-    return true;
+    m_ms_b_cap_avg->SetValue(roundf(m_soh_kwh * 100.0F) / 100.0F);
 }
 
-// 0x5A2 (BMS_04): pack capacity, 11 bit from bit 23, 0.2 Ah per step.
-void OvmsVehicleVWeGolfSovs::BmsCapacityAh(const CAN_frame_t* p_frame) {
-    if (p_frame->FIR.B.DLC < 5) return;
-    const uint8_t* d = p_frame->data.u8;
-    uint16_t raw = (uint16_t)(d[2] >> 7) | ((uint16_t)d[3] << 1) | ((uint16_t)(d[4] & 0x03) << 9);
-    float ah = (float)raw * 0.2F;
-    m_ms_b_cap_ah->SetValue(ah);
-    float nominal = (float)MyConfig.GetParamValueInt("xvg", "bat_nominal_ah", SOVS_BAT_NOMINAL_AH_DEF);
-    if (!SetSoh(ah, nominal, "0x5A2")) return;
-    m_soh_ah = true;
-    SOVS_STD_SET(ms_v_bat_cac, ah);
+// A sample of the full energy into the smoothed value (see SOVS_SOH_*), and into
+// the server's history together with the pack temperature:
+//   XVG-LOG-SOH,1,<keep s>,<full kWh>,<average degC>,<SOC %>,<smoothed kWh>,<SOH %>
+void OvmsVehicleVWeGolfSovs::SohTick(time_t wall) {
+    if (!m_full_new) return;
+    m_full_new = false;
+    if (wall < SOVS_CLOCK_MIN_EPOCH) return;   // clock not set yet
+    float full = m_full;
+    if (m_soh_kwh <= 0.0F) {
+        m_soh_kwh = full;
+    } else {
+        long dt = (long)(wall - m_soh_time);
+        if (dt >= 0 && dt < SOVS_SOH_SAMPLE_S) return;
+        if (dt < 0) dt = SOVS_SOH_SAMPLE_S;    // the clock was ahead: start again from here
+        if (dt > SOVS_SOH_GAP_S) dt = SOVS_SOH_GAP_S;
+        float tau = (float)CfgInt("soh_days", SOVS_SOH_DAYS_DEF, 1, 365) * 86400.0F;
+        m_soh_kwh += (full - m_soh_kwh) * (1.0F - expf(-(float)dt / tau));
+    }
+    m_soh_time = wall;
+    PublishSoh();
+
+    char buf[120];
+    snprintf(buf, sizeof(buf), "%d", (int)roundf(m_soh_kwh * 1000.0F));
+    MyConfig.SetParamValue("xvg", "soh_wh", buf);
+    snprintf(buf, sizeof(buf), "%ld", (long)wall);
+    MyConfig.SetParamValue("xvg", "soh_time", buf);
+
+    char temp[12] = "";
+    if (m_temp_seen) snprintf(temp, sizeof(temp), "%.1f", m_temp_avg);
+    snprintf(buf, sizeof(buf), "XVG-LOG-SOH,1,%d,%.2f,%s,%.1f,%.3f,%.0f", 2 * 365 * 86400, full, temp,
+             StandardMetrics.ms_v_bat_soc->AsFloat(), m_soh_kwh, m_soh);
+    Notify("data", "xvg.log.soh", buf);
 }
 
 // 0x191 exactly as the official decoder reads it on the comfort bus
@@ -366,6 +395,7 @@ void OvmsVehicleVWeGolfSovs::ExtrasTick(int now) {
         m_cap_saved_at = now;
     }
 
+    SohTick(time(NULL));
     PublishLocalTime(time(NULL));
     CheckReminders(now);
 }
