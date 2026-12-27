@@ -15,7 +15,7 @@
 #   GET /manifest.json        -> ESP Web Tools manifest (points at the built bins)
 #   GET /firmware/<name>      -> serves a flash artifact from build/
 #
-import os, json, glob, subprocess, queue, threading
+import os, json, glob, signal, subprocess, queue, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
@@ -46,6 +46,15 @@ ARCHIVE_INDEX = os.path.join(ARCHIVE_DIR, "index.json")
 ARCHIVE_KEEP  = 10
 BUILDING_FILE = os.path.join(BUILD_DIR, ".building")     # "<commit> <utc>" while a build runs
 LAST_RESULT   = os.path.join(BUILD_DIR, ".last_result")  # "<commit> <rc> <utc>"
+
+# Build and sync work in the same checkout: only one of them at a time.
+JOB_LOCK = threading.Lock()
+
+def clear_stale_building():
+    # At server start nothing can be building: a file left by a container that
+    # was stopped in the middle of a build would show a build that never ends.
+    try: os.remove(BUILDING_FILE)
+    except OSError: pass
 
 def git_out(*args, timeout=20):
     try:
@@ -203,6 +212,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"data: {line}\n\n".encode("utf-8", "replace"))
             self.wfile.flush()
 
+        if not JOB_LOCK.acquire(blocking=False):
+            try: emit("__ERROR__ Et build eller en sync kører allerede. Vent, til det er færdigt.")
+            except OSError: pass
+            return
+
         proc = None
         try:
             emit(intro)
@@ -214,6 +228,7 @@ class Handler(BaseHTTPRequestHandler):
                 # so any non-ASCII byte in the output (e.g. the unit tests' "°C"
                 # / "—") crashed the stream. Decode as UTF-8, never fail.
                 encoding="utf-8", errors="replace",
+                start_new_session=True,   # own process group, see killpg below
             )
             # Read the build output on a thread so we can send an SSE keepalive
             # comment while a long compile (e.g. duktape) prints nothing — the
@@ -244,16 +259,18 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             # Browser gone (tab closed, laptop asleep, proxy timeout): the build
             # would die on SIGPIPE anyway — stop it cleanly and reap it, so it
-            # doesn't linger as a zombie.
+            # doesn't linger as a zombie. The whole group: killing only the shell
+            # leaves make and the compilers running.
             if proc is not None and proc.poll() is None:
                 try:
-                    proc.kill()
+                    os.killpg(proc.pid, signal.SIGKILL)
                     proc.wait(timeout=10)
                 except Exception:
                     pass
                 if BUILDING_FILE in cmd:   # killed build: not running any more
                     try: os.remove(BUILDING_FILE)
                     except OSError: pass
+            JOB_LOCK.release()
 
     # Refresh the checkout to the latest pushed commit. `git -C /project` runs at
     # the repo root, and `origin` (http://gitea:3000/...) resolves from INSIDE the
@@ -426,5 +443,6 @@ if __name__ == "__main__":
     import sys
     if "--archive" in sys.argv:
         sys.exit(archive_build())
+    clear_stale_building()
     print(f"OVMS build/flash UI listening on :{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

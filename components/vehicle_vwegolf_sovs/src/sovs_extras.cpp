@@ -77,8 +77,10 @@ static OvmsMetricFloat* InitFloat(const char* name) {
 // Standard metrics missing from the mock are only written on the module.
 #ifdef VWEGOLF_NATIVE_TEST
 #define SOVS_STD_SET(metric, ...) do {} while (0)
+#define SOVS_STD_DEFINED(metric) (g_metrics.writes.count(StandardMetrics.metric->name) != 0)
 #else
 #define SOVS_STD_SET(metric, ...) StandardMetrics.metric->SetValue(__VA_ARGS__)
+#define SOVS_STD_DEFINED(metric) StandardMetrics.metric->IsDefined()
 #endif
 
 static void Notify(const char* type, const char* subtype, const char* text) {
@@ -299,6 +301,11 @@ void OvmsVehicleVWeGolfSovs::ExtrasTick(int now) {
     }
 
     PublishLocalTime(time(NULL));
+    // The plan's "scheduledstop" is for its own pause only: the next charge that
+    // stops, for example on a fault, must be an alert again.
+    if (charging && !m_plan_paused &&
+        StandardMetrics.ms_v_charge_substate->AsString() == "scheduledstop")
+        StandardMetrics.ms_v_charge_substate->SetValue("");
     CheckReminders(now);
 }
 
@@ -326,7 +333,9 @@ void OvmsVehicleVWeGolfSovs::CheckReminders(int now) {
     char msg[80];
 
     int ul = CfgInt("warn_unlock_min", SOVS_WARN_UNLOCK_DEF, 0, 1440);
-    bool unlocked = !on && !StandardMetrics.ms_v_env_locked->AsBool();
+    // Not known after a restart until the car has sent its door frames: no alert.
+    bool unlocked = !on && SOVS_STD_DEFINED(ms_v_env_locked) &&
+                    !StandardMetrics.ms_v_env_locked->AsBool();
     if (!unlocked || ul <= 0) {
         m_warn_unlock_since = 0;
         m_warn_unlock_sent  = false;

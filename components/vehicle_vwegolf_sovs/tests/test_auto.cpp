@@ -201,6 +201,28 @@ void test_auto() {
     {
         Car c;
         c.v->m_auto_tick_off = true;
+        auto substate = [] { return StandardMetrics.ms_v_charge_substate->AsString(); };
+        StandardMetrics.ms_v_env_locked->SetValue(true);
+        StandardMetrics.ms_v_bat_soc->SetValue(50.0F);
+        char plan[64];
+        snprintf(plan, sizeof(plan), "%ld-%ld", (long)WED_NOON + 3600, (long)WED_NOON + 7200);
+        c.cfg("chg_plan", plan);
+        c.plug(true);
+        c.charging(true);
+        c.v->AutoTickForTest(c.now, WED_NOON);
+        c.tick(2);
+        CHECK(substate() == "scheduledstop", "plan pause: the stop is a planned one");
+        c.charging(false);
+        c.tick(60);
+        CHECK(substate() == "scheduledstop", "and stays so while paused");
+        c.v->AutoTickForTest(c.now, WED_NOON + 3700);
+        c.charging(true);
+        c.tick(2);
+        CHECK(substate().empty(), "charging again: a later stop is an alert");
+    }
+    {
+        Car c;
+        c.v->m_auto_tick_off = true;
         StandardMetrics.ms_v_bat_soc->SetValue(50.0F);
         char plan[64];
         snprintf(plan, sizeof(plan), "%ld-%ld", (long)WED_NOON, (long)WED_NOON + 3600);
