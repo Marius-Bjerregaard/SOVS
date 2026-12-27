@@ -19,25 +19,36 @@ Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
   to `can1` before the official class is constructed (config `xvg kcan_bus`,
   default 1). Plain `VWEG` on this board sees nothing from the car.
 - **FCAN is `can2`** (the T-Call's MCP2515, listen-only, config `xvg fcan`,
-  default yes). On this car the BMS frame `0x191` (pack current/voltage) is only
-  on FCAN; without it charge power and current are 0. The layer decodes only
-  `0x191` from it (as upstream does on KCAN) and estimates `v.c.current` at the
-  wall from the power (`xvg ac_voltage` 230, `xvg ac_eff` 92 %). The MCP2515
-  driver is on in `config/sdkconfig`; its second, pin-less `can3` probes absent
-  and the alias replaces the name anyway. PSRAM's extra SPI host is HSPI so the
-  MCP2515 keeps VSPI.
-- "Cable in" (`v.d.cp`): upstream reads it from the charge type in `0x594`
-  d[5], which drops to 0 when a charge is stopped. The layer also reads the plug
-  status (d[6] bits 4-5, raw in `xvg.c.plug`) and "grid connected" (d[5] bit 4).
+  default yes). Upstream registers and filters it itself since 2026-12 and reads
+  `0x191` (pack current/voltage) from it when the comfort bus lacks it (this
+  car), plus the charge and battery frames while the comfort bus sleeps. The
+  layer only adds its extras on top (`ChargeFrame`) and estimates `v.c.current`
+  at the wall from the power (`xvg ac_voltage` 230, `xvg ac_eff` 92 %). The
+  MCP2515 driver is on in `config/sdkconfig`; its second, pin-less `can3` probes
+  absent and the alias replaces the name anyway. PSRAM's extra SPI host is HSPI
+  so the MCP2515 keeps VSPI.
+- **`xvg obd.enable` must stay off.** Upstream's OBD diagnostics use `can1`, the
+  comfort bus on this board; the layer switches the setting off again.
+- "Cable in" (`v.d.cp`) is upstream's, from the plug status in `0x594` d[6] bits
+  4-5 (checked against a charge captured on this car, 2026-12-27). Raw in `xvg.c.plug`.
+- **One command at a time.** Upstream refuses a second climate/charge/current
+  command, with an alert, until the first has released its wake. The layer waits
+  (`SOVS_CMD_SETTLE_S`, `CmdBusy()`), and holds an OFF back when it replaces an
+  ON that is still starting.
+- **App size:** `ovms3.bin` must fit the 0x2f0000 bytes of `factory`, or an
+  app-only flash overwrites `/store` (all config). `make.sh` checks. Parts of
+  OVMS this module cannot use are off in `config/sdkconfig` for that reason
+  (TPMS, CANopen, OBD PID scan / tester present, unused TLS curves). `OBD2ECU`
+  stays: upstream's simcom component does not compile without it.
 - Config instead of code: `config/sdkconfig`, `config/partitions4M.csv`,
   `config/config.txt`.
 - Charge current: the options are 5, 10, 13 and 16 A, 16 A being the maximum
-  (Marius, 2026-12-07). The car only stores 5/10/13 and "Max", which upstream
-  writes as 32; with "Max" the on-board charger gives its own limit, 16 A on
+  (Marius, 2026-12-07). The car's menu has 5/10/13 and "Max", which is
+  written as 32; with "Max" the on-board charger gives its own limit, 16 A on
   this car. The layer sends a request above 13 A as upstream's 32 and reports
-  it back as 16. Never write a raw value other than upstream's 5/10/13/32: a
-  value above 32 can break charging until a dealer visit, and a raw 16 is
-  rejected by the car (upstream's on-car note in `egolf/battery_control.h`).
+  it back as 16. Never write a raw value other than 5/10/13/32: a value
+  above 32 can break charging until a dealer visit. Upstream takes any 2-32 A
+  since 2026-12, so the layer picks the step itself.
 - OTA: the OTA component is compiled in only because official master does not
   compile without it. The partition table has no OTA slots; never run
   `ota partitions ...` or OTA flashing on this module.

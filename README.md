@@ -53,5 +53,5 @@ git add ovms config/sdkconfig && git commit -m "ovms: update to $(git -C ovms de
 ```
 
 `defconfig` adds new Kconfig symbols with their defaults. New vehicles default
-to ON upstream: switch them off in `config/sdkconfig` (only e-Golf fits 4 MB
-comfortably).
+to ON upstream: switch them off in `config/sdkconfig` (only e-Golf fits 4 MB).
+The build fails when `ovms3.bin` is larger than the app partition.

@@ -172,7 +172,7 @@ void OvmsVehicleVWeGolfSovs::CmdResult(const char* result, const char* reason) {
 // 1 = ready for a new remote command, 0 = a command is running or the car is
 // being driven (commands are refused then). The app greys out its buttons on 0.
 void OvmsVehicleVWeGolfSovs::UpdateReady() {
-    m_ms_cmd_ready->SetValue(m_cmd.op == OP_NONE && !Driving());
+    m_ms_cmd_ready->SetValue(!CmdBusy() && !Driving());
 }
 
 bool OvmsVehicleVWeGolfSovs::CmdBegin(Op op, bool on, int amps, Origin origin) {
@@ -180,7 +180,9 @@ bool OvmsVehicleVWeGolfSovs::CmdBegin(Op op, bool on, int amps, Origin origin) {
     m_cmd.on       = on;
     m_cmd.amps     = amps;
     m_cmd.origin   = origin;
-    m_cmd.deadline = Now() + SOVS_CMD_TIMEOUT_S;
+    m_cmd.started_at = Now();
+    m_cmd.deadline = m_cmd.started_at + SOVS_CMD_TIMEOUT_S;
+    m_cmd.send_at  = 0;
     m_cmd.climit_before = StandardMetrics.ms_v_charge_climit->AsFloat();
     CmdResult("busy");
     UpdateReady();
@@ -194,6 +196,7 @@ void OvmsVehicleVWeGolfSovs::CmdDone(bool ok, const char* reason) {
     CmdResult(ok ? "ok" : "failed", reason);
     m_cmd.op = OP_NONE;
     int now = Now();
+    if (ok) m_cmd_settle_until = now + SOVS_CMD_SETTLE_S;
     if (op == OP_CLIMATE) {
         if (ok && on) {
             RunConfirmedOn(now, origin);
@@ -226,6 +229,22 @@ void OvmsVehicleVWeGolfSovs::CmdDone(bool ok, const char* reason) {
 // Watch the official module's metrics for the outcome of the command in flight.
 void OvmsVehicleVWeGolfSovs::CmdTick(int now) {
     if (m_cmd.op == OP_NONE) return;
+    if (m_cmd.send_at) {
+        // An OFF that replaced a start: the official controller takes it once the start
+        // is done, a few seconds after the climate came on.
+        if (StandardMetrics.ms_v_env_hvac->AsBool() && m_cmd.send_at > now + SOVS_CMD_SETTLE_S)
+            m_cmd.send_at = now + SOVS_CMD_SETTLE_S;
+        if (now < m_cmd.send_at) return;
+        bool sent = (OvmsVehicleVWeGolf::CommandClimateControl(false) == Success);
+        if (!sent && now < m_cmd.send_latest) {   // still not finished with the start
+            m_cmd.send_at = m_cmd.send_latest;
+            return;
+        }
+        m_cmd.send_at  = 0;
+        m_cmd.deadline = now + SOVS_CMD_TIMEOUT_S;
+        if (!sent) CmdDone(false, "");
+        return;
+    }
     bool done = false;
     switch (m_cmd.op) {
         case OP_CLIMATE:
@@ -270,7 +289,8 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::ClimateControl(bool on, O
         SetCmdResult("climate", target, "refused", "driving");
         return Fail;
     }
-    if (m_cmd.op != OP_NONE) {
+    int send_at = 0;
+    if (CmdBusy()) {
         // An OFF may replace a climate ON that is still starting; anything else waits.
         bool cancel_start = (!on && m_cmd.op == OP_CLIMATE && m_cmd.on);
         if (!cancel_start) {
@@ -279,6 +299,9 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::ClimateControl(bool on, O
         }
         CmdResult("failed", "cancelled");
         m_cmd.op = OP_NONE;
+        // The official controller refuses the OFF until its start is finished.
+        send_at = m_cmd.started_at + SOVS_CMD_BASE_MAX_S;
+        if (send_at <= Now()) send_at = 0;
     }
     if (!on && m_run.active) {
         // The run ends here whatever happens next: no restart, no auto-stop.
@@ -287,12 +310,13 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::ClimateControl(bool on, O
         m_run.restart_inflight = false;
     }
     WakeNote();
-    if (OvmsVehicleVWeGolf::CommandClimateControl(on) != Success) {
+    if (!send_at && OvmsVehicleVWeGolf::CommandClimateControl(on) != Success) {
         SetCmdResult("climate", target, "failed", "");
         if (!on) m_run.off_requested = false;
         return Fail;
     }
     CmdBegin(OP_CLIMATE, on, 0, origin);
+    m_cmd.send_at = m_cmd.send_latest = send_at;   // sent by CmdTick when set
     return Success;
 }
 
@@ -310,7 +334,7 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::Charge(bool on, Origin or
     const char* refuse = nullptr;
     if (Driving())                 refuse = "driving";
     else if (!PluggedIn())         refuse = "noplug";
-    else if (m_cmd.op != OP_NONE)  refuse = "busy";
+    else if (CmdBusy())            refuse = "busy";
     // The official charge stop re-arms the profile for charge only, which would
     // end a running climate. It refuses that itself; say why.
     else if (!on && StandardMetrics.ms_v_env_hvac->AsBool()) refuse = "climate";
@@ -336,18 +360,19 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::CommandSetChargeCurrent(u
     snprintf(amps, sizeof(amps), "%u", (unsigned)limit);
     const char* refuse = nullptr;
     if (Driving())                 refuse = "driving";
-    else if (m_cmd.op != OP_NONE)  refuse = "busy";
+    else if (CmdBusy())            refuse = "busy";
     if (refuse) {
         SetCmdResult("climit", amps, "refused", refuse);
         return Fail;
     }
     WakeNote();
-    // Which values are allowed is the official module's decision: the car only
-    // takes 5, 10, 13 and "Max" (sent as 32), and with "Max" it charges with
-    // what its on-board charger can do, 16 A on this car. A request above 13 A
-    // therefore means "Max"; the official code alone would round 16 down to 13.
-    // This layer never writes a value of its own.
-    uint16_t send = (limit > 13) ? SOVS_CLIMIT_MAX_RAW : limit;
+    // The car's own menu has 5, 10, 13 and "Max" (sent as 32); with "Max" it charges
+    // with what its on-board charger can do, 16 A on this car. A request above 13 A
+    // therefore means "Max", anything lower the nearest step. The official code
+    // would write any value from 2 to 32 as it is.
+    uint16_t send = (limit > 13) ? SOVS_CLIMIT_MAX_RAW
+                  : (limit > 11) ? 13
+                  : (limit > 7)  ? 10 : 5;
     if (OvmsVehicleVWeGolf::CommandSetChargeCurrent(send) != Success) {
         SetCmdResult("climit", amps, "failed", "");
         return Fail;
@@ -360,7 +385,7 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::CommandSetChargeCurrent(u
 OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::CommandWakeup() {
     {
         OvmsRecMutexLock lock(&m_mutex);
-        if (m_cmd.op != OP_NONE) {
+        if (CmdBusy()) {
             SetCmdResult("wakeup", "on", "refused", "busy");
             return Fail;
         }

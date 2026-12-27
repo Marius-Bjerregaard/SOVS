@@ -12,6 +12,11 @@ SRC := $(UP)/tests/mock/mock_ovms.cpp \
        $(UP)/src/vehicle_vwegolf_bat_ctrl.cpp \
        $(UP)/src/bap/bap.cpp \
        $(UP)/src/egolf/battery_control.cpp \
+       $(UP)/src/vehicle_vwegolf_obd.cpp \
+       $(UP)/src/egolf/variant.cpp \
+       $(UP)/src/egolf/bms.cpp \
+       $(UP)/src/egolf/charger.cpp \
+       $(UP)/src/egolf/ident.cpp \
        ../src/vehicle_vwegolf_sovs.cpp \
        ../src/sovs_climate.cpp \
        ../src/sovs_extras.cpp \
