@@ -182,7 +182,9 @@ static void test_keepwarm_and_timer_durations() {
     c.hvac(true);
     c.tick();
     CHECK(c.v->RunAutostopAt() - c.now == SOVS_STOP_DUR_DEF * 60, "keep-warm run uses cc_stop_dur (default 10)");
+    c.settle();
     c.v->CommandClimateControl(false); c.hvac(false); c.tick();
+    c.settle();
     c.v->ClimateControl(true, OvmsVehicleVWeGolfSovs::TIMER);
     c.hvac(true);
     c.tick();

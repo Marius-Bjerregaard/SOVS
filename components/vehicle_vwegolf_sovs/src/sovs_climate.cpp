@@ -62,7 +62,7 @@ void OvmsVehicleVWeGolfSovs::RunEnd(const char* why) {
 void OvmsVehicleVWeGolfSovs::RunTick(int now) {
     if (!m_run.active) return;
     if (StandardMetrics.ms_v_env_on->AsBool()) { RunEnd("car switched on"); return; }
-    if (m_cmd.op != OP_NONE) return;           // a command is running: its outcome comes first
+    if (CmdBusy()) return;                     // a command is running: its outcome comes first
 
     bool hvac = StandardMetrics.ms_v_env_hvac->AsBool();
     int  left = m_run.autostop_at > 0 ? m_run.autostop_at - now : 0;
@@ -70,13 +70,15 @@ void OvmsVehicleVWeGolfSovs::RunTick(int now) {
     // The chosen duration has passed.
     if (m_run.autostop_at > 0 && left <= 0) {
         if (!hvac) { RunEnd("duration passed"); return; }
+        if (now < m_run.autostop_retry_at) return;
+        m_run.autostop_retry_at = now + SOVS_AUTOSTOP_RETRY_S;
         char msg[40];
         snprintf(msg, sizeof(msg), "Auto-stop after %d min", m_run.dur_min);
         if (ClimateControl(false, AUTO_STOP) == Success) {
             ESP_LOGI(TAG, "Climate auto-stop after %d min", m_run.dur_min);
             MyNotify.NotifyString("info", "xvg.climate", msg);
         }
-        return;                                // refused (e.g. driving): look again next second
+        return;                                // refused (e.g. driving): look again later
     }
 
     if (hvac) return;                          // running, nothing to do

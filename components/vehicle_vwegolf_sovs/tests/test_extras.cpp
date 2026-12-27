@@ -117,52 +117,38 @@ void test_extras() {
         OvmsVehicleVWeGolfSovs v2;
         CHECK(v2.SohForTest() == c.v->SohForTest(), "SOH kept over a restart");
     }
-
-    printf("\n== extras: charge type 3 in 0x594 is not a cable ==\n");
     {
-        // d[5] bits 2-3 = charge type, d[6] bits 4-5 = plug status (0 init, 1 none).
         Car c;
-        auto cp = [] { return StandardMetrics.ms_v_door_chargeport->AsBool(); };
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x00, 0});
-        CHECK(!cp(), "type 0, plug status init: no cable");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x00, 0});
-        CHECK(!cp(), "type 3 (climate on) with v.d.cp off does not set it");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x10, 0});
-        CHECK(!cp(), "type 3 with plug status 'no plug' neither");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x04, 0x00, 0});
-        CHECK(cp(), "type 1 = Type 2 cable sets v.d.cp");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x00, 0});
-        CHECK(cp(), "type 3 after a cable, plug status init: v.d.cp stands (charge complete)");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x10, 0});
-        CHECK(!cp(), "type 3 but plug status 'no plug': unplugged while the climate runs");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x30, 0});
-        CHECK(cp(), "type 3 with plug locked: cable in");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x00, 0});
-        CHECK(!cp(), "type 0 clears it again");
+        CAN_frame_t f{};
+        f.origin = c.v->m_can2;
+        f.FIR.B.DLC = 8;
+        f.MsgID = 0x5CA;   // 11.75 of 17.8 kWh
+        const uint8_t e[8] = {0, 0xB0, 0x0E, 0, 0x64, 0x01, 0, 0};
+        for (int i = 0; i < 8; i++) f.data.u8[i] = e[i];
+        c.v->IncomingFrameCan2(&f);
+        c.v->SohTickForTest(1798383600);
+        CHECK(c.v->SohForTest() == 84.0F, "SOH from FCAN too (comfort bus asleep while charging)");
     }
 
-    printf("\n== extras: climate running, no cable ==\n");
+    printf("\n== extras: cable from the plug status in 0x594 ==\n");
     {
+        // d[5]/d[6] as this car sends them (24 kWh, 2026-12-27); decoded by the official code.
         Car c;
         auto cp = [] { return StandardMetrics.ms_v_door_chargeport->AsBool(); };
         frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x10, 0});
-        CHECK(!cp(), "no cable before the climate");
-        StandardMetrics.ms_v_env_hvac->SetValue(true);
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x1C, 0x00, 0});
-        CHECK(!cp(), "climate on: type 3 + grid bit, plug status init: no cable");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x14, 0x10, 0});
-        CHECK(!cp(), "climate on: type 1 + grid bit, plug status 'no plug': no cable");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x1C, 0x20, 0});
-        CHECK(cp(), "climate on: plug status 'detected': cable in");
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x00, 0});
-        CHECK(cp(), "climate on: plug status init after a cable: stands");
+        CHECK(!cp() && num("xvg.c.plug") == 1, "no plug");
         frame(c, 0x594, {0, 0, 0, 0, 0, 0x0C, 0x10, 0});
-        CHECK(!cp(), "climate on: unplugged");
-        frame(c, 0x594, {0, 0, 0, 0x20, 0, 0x04, 0x00, 0});
-        CHECK(cp(), "climate on but charging: the charge type counts");
-        StandardMetrics.ms_v_env_hvac->SetValue(false);
-        frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x10, 0});
-        CHECK(!cp(), "climate off, no cable");
+        CHECK(!cp(), "charge type 3 (climate on) is not a cable");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x30, 0x30, 0});
+        CHECK(cp() && num("xvg.c.plug") == 3, "plug locked: cable in");
+        frame(c, 0x594, {0, 0, 0, 0x20, 0, 0x34, 0x30, 0});
+        CHECK(cp(), "charging");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x30, 0x20, 0});
+        CHECK(cp(), "charge stopped, plug unlocked: cable still in");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x00, 0x00, 0});
+        CHECK(cp(), "status 0 (wake-up): stands");
+        frame(c, 0x594, {0, 0, 0, 0, 0, 0x10, 0x10, 0});
+        CHECK(!cp(), "unplugged");
     }
 
     printf("\n== extras: energy charged ==\n");
@@ -355,11 +341,46 @@ void test_extras() {
         c.v->IncomingFrameCan2(&f);
         CHECK(num("ms_v_charge_current") == 0.0F, "no charge current while not charging");
 
-        // Grid connected (d[5] bit 4) alone is a cable too.
-        frame(c, 0x594, {0, 0, 0, 0x00, 0, 0x10, 0x00, 0});
-        CHECK(StandardMetrics.ms_v_door_chargeport->AsBool(), "grid connected: cable in");
         // No plug.
         frame(c, 0x594, {0, 0, 0, 0x00, 0, 0x00, 0x10, 0});
         CHECK(!StandardMetrics.ms_v_door_chargeport->AsBool(), "plug status 1: no cable");
+    }
+    {
+        // Comfort bus asleep during AC charging: the same extras from the FCAN copies.
+        Car c;
+        StandardMetrics.ms_v_bat_soc->SetValue(50.0F);
+        auto fcan = [&c](uint32_t id, std::initializer_list<uint8_t> bytes) {
+            CAN_frame_t f{};
+            f.MsgID = id;
+            f.origin = c.v->m_can2;
+            f.FIR.B.DLC = 8;
+            int i = 0;
+            for (uint8_t b : bytes) f.data.u8[i++] = b;
+            c.v->IncomingFrameCan2(&f);
+        };
+        c.bus = false;
+        c.tick(30);
+        fcan(0x594, {0, 0, 0, 0x20, 0, 0x34, 0x30, 0});
+        fcan(0x191, {0, 0x90, 0x80, 0x78, 0x05, 0, 0, 0});
+        CHECK(fabsf(num("ms_v_charge_current") - 16.5F) < 0.01F, "KCAN asleep: charge current live");
+        CHECK(num("xvg.c.plug") == 3.0F, "KCAN asleep: plug status");
+        fcan(0x5CA, {0, 0x80, 0x0C, 0, 0, 0, 0, 0});   // 200 x 50 Wh
+        CHECK(fabsf(num("xvg.b.energy") - 10.0F) < 0.01F, "KCAN asleep: energy content");
+    }
+
+    printf("\n== extras: OBD diagnostics stay off (can1 is the comfort bus) ==\n");
+    {
+        Car c;
+        c.cfg("obd.enable", "yes");
+        OvmsVehicleVWeGolfSovs v2;
+        CHECK(!MyConfig.GetParamValueBool("xvg", "obd.enable", false), "switched off at start");
+        c.cfg("obd.enable", "yes");
+        v2.ConfigChanged(nullptr);
+        CHECK(!MyConfig.GetParamValueBool("xvg", "obd.enable", false), "switched off when set later");
+        CHECK(v2.m_can1 == nullptr, "can1 never registered for OBD");
+        c.cfg("kcan_bus", "3");
+        c.cfg("obd.enable", "yes");
+        v2.ConfigChanged(nullptr);
+        CHECK(MyConfig.GetParamValueBool("xvg", "obd.enable", false), "allowed with the comfort bus on can3");
     }
 }

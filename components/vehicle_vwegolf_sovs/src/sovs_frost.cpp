@@ -152,7 +152,7 @@ void OvmsVehicleVWeGolfSovs::FrostSample(int now, time_t wall) {
 }
 
 void OvmsVehicleVWeGolfSovs::FrostHeat(int now, time_t wall) {
-    if (m_cmd.op != OP_NONE) { FrostSchedule(now, wall, 15); return; }
+    if (CmdBusy()) { FrostSchedule(now, wall, 15); return; }
     int   minsoc = CfgInt("frost_minsoc", SOVS_FROST_MINSOC_DEF, 0, 100);
     float soc    = StandardMetrics.ms_v_bat_soc->AsFloat();
     if (minsoc > 0 && !PluggedIn() && soc > 0.0F && soc < (float)minsoc) {
@@ -256,7 +256,7 @@ void OvmsVehicleVWeGolfSovs::FrostTick(int now, time_t wall) {
         PublishFrost();
         return;
     }
-    if (m_cmd.op != OP_NONE) { PublishFrost(); return; }
+    if (CmdBusy()) { PublishFrost(); return; }
 
     // Bus already awake: the next cabin frame is the reading.
     if (now - m_frost_kcan_rx_at < SOVS_FROST_BUS_IDLE_S) {

@@ -2,7 +2,7 @@
 
 int tests_run = 0;
 int tests_passed = 0;
-OvmsEvents MyEvents;
+std::vector<std::string> g_events;
 
 void run_command_tests();
 void run_climate_run_tests();

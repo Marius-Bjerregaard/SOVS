@@ -34,6 +34,12 @@
 // holds its wake for 20 s and then gives up; charging shows on 0x594 a few
 // seconds after the car accepts it.
 #define SOVS_CMD_TIMEOUT_S        45
+// The official controller runs one command at a time and refuses the next one, with an
+// alert, until it has released its wake: up to 3 s after the car confirmed, 20 s
+// after the start when the car does not answer.
+#define SOVS_CMD_SETTLE_S         3
+#define SOVS_CMD_BASE_MAX_S       22
+#define SOVS_AUTOSTOP_RETRY_S     10    // auto-stop refused: look again after this long
 
 // --- Wake budget (automatic triggers) ---------------------------------------
 // Every command wakes the comfort bus. Automatic starts (climate restart,
@@ -50,7 +56,8 @@
 #define SOVS_WAKE_REPORT_S        600   // "refused:wakelimit" at most this often per op
 
 // --- Charge current ------------------------------------------------------------
-// The car's "Max" setting as the official module writes it. Never anything higher.
+// Only the values the car's own menu has are written: 5, 10, 13 and "Max" (32).
+// (The official module takes 2..32 A since 2026-12.) Never anything above 32.
 #define SOVS_CLIMIT_MAX_RAW       32
 
 // --- Climate run -------------------------------------------------------------
@@ -96,13 +103,12 @@
 #define SOVS_CAP_SAVE_DELTA       0.1F  // ...and only when it moved this much (kWh)
 
 // --- Charge power / current / plug ------------------------------------------------
-// On this car the BMS frame 0x191 (pack current and voltage) is on the powertrain
-// bus (FCAN), not on the comfort bus the official module listens to. The layer
-// listens to FCAN as can2 (MCP2515, listen-only; config xvg fcan, default yes)
-// and decodes 0x191 the way the official code does. While charging v.c.power is
-// the power into the pack and v.c.current the current at the wall, estimated from
-// it (the car sends no AC values): P / (xvg ac_voltage x xvg ac_eff %); v.c.voltage
-// is xvg ac_voltage. xvg.c.dc.current is the pack current.
+// The pack current and voltage (BMS frame 0x191) are the official module's; on this
+// car they come from FCAN (can2, MCP2515, listen-only; config xvg fcan, default yes).
+// While charging v.c.power is the power into the pack and v.c.current the current
+// at the wall, estimated from it (the car sends no AC values on these buses):
+// P / (xvg ac_voltage x xvg ac_eff %); v.c.voltage is xvg ac_voltage.
+// xvg.c.dc.current is the pack current.
 #define SOVS_AC_VOLTAGE_DEF       230
 #define SOVS_AC_EFF_DEF           92
 
@@ -143,6 +149,7 @@
 // names the real bus; 3 = leave everything as official OVMS has it.
 struct SovsKcanAlias {
     SovsKcanAlias();
+    static void ObdOff();   // the official OBD diagnostics would take can1 over
 };
 
 class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf {
@@ -186,8 +193,8 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
 
     // Extra decoding on top of the official one (which runs first, unchanged).
     void IncomingFrameCan3(CAN_frame_t* p_frame) override;
-    // FCAN (powertrain bus): only 0x191, see SOVS_AC_*.
     void IncomingFrameCan2(CAN_frame_t* p_frame) override;
+    void ConfigChanged(OvmsConfigParam* param) override;
 
     // Test access.
     float SoeForTest() const { return m_soe; }
@@ -232,9 +239,14 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
         bool    on = false;       // climate / charge target
         int     amps = 0;         // climit target
         float   climit_before = 0;
+        int     started_at = 0;   // monotonic s
         int     deadline = 0;     // monotonic s
+        int     send_at = 0;      // OFF waiting for the start before it to finish; 0 = sent
+        int     send_latest = 0;  // by then the official controller is free for certain
         Origin  origin = MANUAL;
     } m_cmd;
+    int  m_cmd_settle_until = 0;  // the official controller may still be finishing
+    bool CmdBusy() const { return m_cmd.op != OP_NONE || Now() < m_cmd_settle_until; }
     bool CmdBegin(Op op, bool on, int amps, Origin origin);
     void CmdTick(int now);
     void CmdDone(bool ok, const char* reason);
@@ -249,6 +261,7 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
         int    activated_at = 0;      // latest confirmed ON (start or restart)
         int    dur_min = 0;           // auto-stop duration, 0 = the car's own run time
         int    autostop_at = 0;       // monotonic s, 0 = none
+        int    autostop_retry_at = 0;
         int    restarts = 0;
         int    restart_due_at = 0;    // 0 = none scheduled
         bool   restart_inflight = false;
@@ -267,11 +280,10 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     void CheckReminders(int now);
     void PublishLocalTime(time_t wall);
     void LockFromDoors(const CAN_frame_t* p_frame);
-    void Bms191(const uint8_t* d);
     void SohTick(time_t wall);
     void PublishSoh();
+    void ChargeFrame(const CAN_frame_t* p_frame);
     void ChargeFromPack();
-    static bool CableIn594(const uint8_t* d);
     OvmsMetricInt*   m_ms_c_plug = nullptr;        // xvg.c.plug: 0x594 plug status, raw 0..3
     OvmsMetricFloat* m_ms_c_dc_current = nullptr;  // xvg.c.dc.current: pack current while charging (A)
     bool    m_lock_mode_sent = false; // 0x583 d[7] carries a locking mode (not on this car)
