@@ -36,6 +36,7 @@ static tgt_status_t s_status;
 static char s_bootlog[2048];
 static size_t s_bootlog_len;
 static bool s_usb;    // this job goes over USB, not over the wires
+static bool s_in_loader;   // the module may be in its ROM bootloader: restart it before leaving
 
 static void set_status(tgt_state_t state, int percent, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
@@ -179,6 +180,7 @@ static esp_loader_error_t connect(esp_loader_t *loader, esp32_port_t *port)
     if (s_usb) {
         base = usb_target_port();
     }
+    s_in_loader = true;
     esp_loader_error_t err = esp_loader_init_serial(loader, base);
     if (err != ESP_LOADER_SUCCESS) {
         return err;
@@ -351,6 +353,7 @@ static const char *flash_once(void)
         // Nothing has been written yet: just restart the module as it was.
         esp_loader_reset_target(&loader);
         esp_loader_deinit(&loader);
+        s_in_loader = false;
         return problem;
     }
 
@@ -375,6 +378,7 @@ static const char *flash_once(void)
     }
     esp_loader_reset_target(&loader);
     esp_loader_deinit(&loader);
+    s_in_loader = false;
     capture_bootlog();
     return NULL;
 }
@@ -392,8 +396,29 @@ static const char *transport_open(void)
     return NULL;
 }
 
+static void restart_module(void)
+{
+    s_in_loader = false;
+    if (s_usb) {
+        usb_target_reset();
+        return;
+    }
+    drive_open_drain(TGT_PIN_IO0);   // held high (released) so it boots normally
+    drive_open_drain(TGT_PIN_EN);
+    gpio_set_level(TGT_PIN_EN, 0);
+    vTaskDelay(pdMS_TO_TICKS(150));
+    gpio_set_level(TGT_PIN_EN, 1);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    target_release_pins();
+}
+
+// After a failed job the module is restarted, or it would stay in download
+// mode (and offline) until someone power-cycles it.
 static void transport_close(void)
 {
+    if (s_in_loader) {
+        restart_module();
+    }
     if (s_usb) {
         usb_target_close();
         s_usb = false;
@@ -437,13 +462,11 @@ static void check_task(void *arg)
         esp_loader_error_t err = connect(&loader, &port);
         if (err != ESP_LOADER_SUCCESS) {
             error = connect_error(err);
-            if (s_usb) {
-                usb_target_reset();
-            }
         } else {
             unsigned mb = detect_flash_size(&loader) / (1024 * 1024);
             esp_loader_reset_target(&loader);
             esp_loader_deinit(&loader);
+            s_in_loader = false;
             if (s_usb) {
                 uint16_t vid, pid;
                 usb_target_id(&vid, &pid);
@@ -469,22 +492,11 @@ static void reset_task(void *arg)
 {
     (void)arg;
     const char *error = transport_open();
-    if (error || s_usb) {
-        if (s_usb) {
-            usb_target_reset();
-        }
-        transport_close();
-        set_status(error ? TGT_FAILED : TGT_IDLE, 0, "%s", error ? error : "module restarted");
-        vTaskDelete(NULL);
+    if (error == NULL) {
+        restart_module();
     }
-    drive_open_drain(TGT_PIN_IO0);   // held high (released) so it boots normally
-    drive_open_drain(TGT_PIN_EN);
-    gpio_set_level(TGT_PIN_EN, 0);
-    vTaskDelay(pdMS_TO_TICKS(150));
-    gpio_set_level(TGT_PIN_EN, 1);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    target_release_pins();
-    set_status(TGT_IDLE, 0, "module restarted");
+    transport_close();
+    set_status(error ? TGT_FAILED : TGT_IDLE, 0, "%s", error ? error : "module restarted");
     vTaskDelete(NULL);
 }
 
