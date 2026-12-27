@@ -5,11 +5,8 @@
 #include <string>
 #include <vector>
 
-struct OvmsEvents {
-    std::vector<std::string> log;
-    void SignalEvent(const std::string& event, void*) { log.push_back(event); }
-};
-extern OvmsEvents MyEvents;
+// Events the layer signalled, in order (Car registers for them, see test_util.hpp).
+extern std::vector<std::string> g_events;
 
 // Locks are no-ops in the single-threaded host tests.
 struct OvmsRecMutex {};

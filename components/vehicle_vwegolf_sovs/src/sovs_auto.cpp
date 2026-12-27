@@ -159,7 +159,7 @@ void OvmsVehicleVWeGolfSovs::KeepWarmTick(int now, time_t wall) {
         }
     }
 
-    bool busy = (m_cmd.op != OP_NONE);
+    bool busy = CmdBusy();
 
     if (m_stop_manual) {
         if (busy && now - m_stop_manual_at < 30) return;   // let a running command finish
@@ -286,7 +286,7 @@ void OvmsVehicleVWeGolfSovs::PlanTick(int now, time_t wall) {
     if (!want_start && !want_stop) { m_plan_attempts = 0; return; }
     if (m_plan_attempts >= SOVS_PLAN_MAX_ATTEMPTS) return;   // gave up for this change
     if (m_plan_attempts > 0 && now - m_plan_attempt_at < SOVS_PLAN_RETRY_S) return;
-    if (m_cmd.op != OP_NONE) return;                         // another command runs
+    if (CmdBusy()) return;                                   // another command runs
     if (Driving()) return;
     // The official charge stop would end a running climate: wait for it.
     if (want_stop && StandardMetrics.ms_v_env_hvac->AsBool()) return;

@@ -16,13 +16,16 @@ static void test_climate_on_ok() {
     c.hvac(true);
     c.tick();
     CHECK(c.result() == "climate:on:ok", "ok once v.e.hvac is on");
+    CHECK(!c.ready(), "not ready while the official controller finishes");
+    c.tick(SOVS_CMD_SETTLE_S);
     CHECK(c.ready(), "ready again");
-    CHECK(!MyEvents.log.empty() && MyEvents.log.back() == "xvg.climate.on", "event xvg.climate.on");
+    CHECK(!g_events.empty() && g_events.back() == "xvg.climate.on", "event xvg.climate.on");
+    c.settle();
     c.v->CommandClimateControl(false);
     c.hvac(false);
     c.tick();
     CHECK(c.result() == "climate:off:ok", "OFF confirmed");
-    CHECK(MyEvents.log.back() == "xvg.climate.off", "event xvg.climate.off");
+    CHECK(g_events.back() == "xvg.climate.off", "event xvg.climate.off");
 }
 
 static void test_climate_timeout() {
@@ -65,6 +68,7 @@ static void test_refusals() {
     c.charging(true);
     c.tick();
     CHECK(c.result() == "charge:on:ok", "charge ok once v.c.inprogress is on");
+    c.settle();
 
     c.hvac(true);
     c.tick();
@@ -78,15 +82,41 @@ static void test_refusals() {
     CHECK(c.result() == "charge:off:ok", "charge stop ok");
 }
 
+// The official controller refuses a second command while one runs, so the OFF waits.
 static void test_off_cancels_start() {
     printf("\ntest_off_cancels_start\n");
     Car c;
     c.v->CommandClimateControl(true);
     c.tick(2);
     CHECK(c.v->CommandClimateControl(false) == Success, "OFF accepted while the ON is starting");
-    c.tick();
+    CHECK(c.result() == "climate:off:busy", "OFF pending");
+    CHECK(MyNotify.last_type != "alert", "no 'refused' alert from the official controller");
+    c.tick(5);
+    CHECK(c.result() == "climate:off:busy", "not reported done before it was sent");
+    size_t nm0 = c.nm_frames();
+    c.tick(SOVS_CMD_BASE_MAX_S);
+    CHECK(c.nm_frames() > nm0, "OFF sent once the start is over");
     CHECK(c.result() == "climate:off:ok", "OFF ok (climate never came on)");
     CHECK(!c.v->RunActive(), "no run");
+}
+
+static void test_off_during_start_climate_comes_on() {
+    printf("\ntest_off_during_start_climate_comes_on\n");
+    Car c;
+    c.cfg("cc_dur_manual", "30");
+    c.v->CommandClimateControl(true);
+    c.tick(15);
+    c.v->CommandClimateControl(false);
+    c.hvac(true);              // the start took after all
+    c.tick(2);
+    CHECK(c.result() == "climate:off:busy", "OFF still pending while the climate comes on");
+    c.tick(8);
+    CHECK(c.result() == "climate:off:busy", "sent, waiting for the car");
+    c.hvac(false);
+    c.tick();
+    CHECK(c.result() == "climate:off:ok", "OFF confirmed");
+    c.tick(300);
+    CHECK(!c.v->RunActive() && c.result() == "climate:off:ok", "nothing restarts");
 }
 
 static void test_climit() {
@@ -99,11 +129,21 @@ static void test_climit() {
     StandardMetrics.ms_v_charge_climit->SetValue(10);
     c.tick();
     CHECK(c.result() == "climit:10:ok", "ok when v.c.climit shows the value");
-    // The official controller snaps to a step the car accepts: report what it became.
-    c.v->CommandSetChargeCurrent(11);
+    // Only the car's own steps are sent: report what the request became.
+    c.settle();
+    c.v->CommandSetChargeCurrent(12);
+    CHECK(c.result() == "climit:13:busy", "12 A is sent as the car's 13 A step");
     StandardMetrics.ms_v_charge_climit->SetValue(13);
     c.tick();
     CHECK(c.result() == "climit:13:ok", "a snapped value is reported as the value the car took");
+    for (int a : {1, 6, 7}) {
+        c.settle();
+        StandardMetrics.ms_v_charge_climit->SetValue(13);
+        c.v->CommandSetChargeCurrent(a);
+        CHECK(c.result() == "climit:5:busy", "7 A and below: 5 A");
+        StandardMetrics.ms_v_charge_climit->SetValue(5);
+        c.tick();
+    }
     // 16 A is the car's "Max" setting (sent as 32, the charger itself gives 16 A).
     c.tick(60);
     CHECK(c.v->CommandSetChargeCurrent(16) == Success, "16 A accepted");
@@ -163,6 +203,7 @@ void run_command_tests() {
     test_climate_timeout();
     test_refusals();
     test_off_cancels_start();
+    test_off_during_start_climate_comes_on();
     test_climit();
     test_seq_increments();
     test_wake_budget();

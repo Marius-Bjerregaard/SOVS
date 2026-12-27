@@ -26,7 +26,10 @@ struct Car {
         g_delay_hook = nullptr;
         MyNotify     = OvmsNotify{};
         MyConfig.store.clear();
-        MyEvents.log.clear();
+        MyEvents = OvmsEvents{};
+        g_events.clear();
+        for (const char* e : {"xvg.climate.on", "xvg.climate.off"})
+            MyEvents.RegisterEvent("test", e, [](std::string ev, void*) { g_events.push_back(ev); });
         StandardMetrics.ms_m_monotonic->SetValue(now);
         v = new OvmsVehicleVWeGolfSovs();
     }
@@ -69,6 +72,10 @@ struct Car {
         for (auto& r : v->m_can3->tx_log) if (r.extended && r.id == 0x1B00007D) n++;
         return n;
     }
+
+    // No battery control unit answers here, so the official controller holds each command
+    // until its own limit. Wait for that before the next command.
+    void settle() { tick(SOVS_CMD_BASE_MAX_S); }
 
     // Start a climate and let the car confirm it.
     void climate_on_confirmed() {

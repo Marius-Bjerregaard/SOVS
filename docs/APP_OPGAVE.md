@@ -88,11 +88,14 @@ Firmwarens to egne timere er **fjernet**. Bilen har selv 3 afgangstimere og
 | Kommando | Virkning |
 |---|---|
 | `xvg charge timer list` | Læser de 3 timere fra bilen |
-| `xvg charge timer set <1-3> <HH:MM> <dage> <profil 0-3>` | Sætter og aktiverer en gentagende timer |
+| `xvg charge timer set <1-3> <HH:MM> <dage> <profil 1-3>` | Sætter og aktiverer en gentagende timer |
 | `xvg charge timer enable <1-3>` / `disable <1-3>` | Tænd/sluk en timer |
-| `xvg charge timer clear <1-3>` | Nulstil en timer |
+| `xvg windowheat on|off [both|front|rear]` | Rudevarme ved forvarmning (afløser `xvg charge profile set 0 fw on|off`) |
 | `xvg charge profile list` | Læser profilerne (0 = bilens generelle "Optionen", 1-3 = ladesteder) |
 | `xvg charge profile set <1-3> flags <charge|climate|both> soc <0-100> current <5|10|13|32>` (her er 32 = 16 A/maks; vis det som 16) | Ændrer et ladested (felterne kan sendes enkeltvis) |
+
+Fjernet i officiel OVMS (december 2026): `xvg charge timer clear`, profil 0 på en
+timer og `xvg charge profile set 0 fw`. Brug `disable`, profil 1-3 og `xvg windowheat`.
 
 `<dage>`: `daily`, `mon-fri`, `weekends` eller liste som `mon,wed,fri`.
 
@@ -133,7 +136,7 @@ linjer der indeholder `unavailable — another command is in progress`,
 `Timed out waiting for the vehicle.`, eller starter med `Usage:` / `Slot must be` /
 `Profile must be` / `Time must be` / `Days must be`.
 Succes: `Timer N set and enabled.`, `Timer N enabled.`, `Timer N disabled.`,
-`Timer N cleared (disabled).`, `Profile N updated.`
+`Profile N updated.`
 
 **Regler for UI'et (`DepartureTimerView.swift`, `OVMSManager+Commands.swift`,
 macOS `CarManager.swift`):**
@@ -169,7 +172,7 @@ ligger i bilen (profil 0).
 | Før | Nu |
 |---|---|
 | `config set xvg cc_temp <t>` | `xvg charge profile set 0 temp <t>` (15.5 til 30.0, halve grader) |
-| `config set xvg cc_defrost <...>` | `xvg charge profile set 0 fw on` / `fw off` |
+| `config set xvg cc_defrost <...>` | `xvg windowheat on` / `off` |
 | Læs `cc_temp` fra `config list xvg` | Læs metric `v/e/cabinsetpoint` (bilens gemte værdi) |
 | Læs `cc_defrost` | `fw` i `Flags` for profil 0 i `xvg charge profile list` |
 
