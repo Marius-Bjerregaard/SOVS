@@ -41,6 +41,29 @@ Nothing in `ovms/` is changed. The helper is a separate ESP-IDF project.
   only and leave 5V unconnected.
 - In the car: remove the DevKitC's power LED (it draws current all the time).
 
+## Over USB instead of the wires
+
+For the bench, one USB cable replaces the wires: the S3 is the USB host, the
+module is the device. The helper looks for a USB serial chip for 2 s at the
+start of every job and uses the wires when there is none. Supported are the
+T-Call's CH9102 (and other CDC-ACM chips), CP210x and CH340/341.
+**Not tested on hardware yet.**
+
+1. Flash the helper over **COM** (below) and note the Wi-Fi password from the
+   console. Then unplug COM from the computer.
+2. Power the module from the motherboard (12 V).
+3. Connect the S3's **USB** port (not COM) to the T-Call's USB-C port, not its
+   Micro-USB port (that is the modem). USB-C to USB-C needs no adapter.
+4. The T-Call's USB-C and VBUS pin are the same line, so the module's 5 V goes
+   through the cable and should power the S3. Leave the S3's 5V pin
+   unconnected, and never connect a computer at the same time.
+5. On the web page, press *Check connection* first: it reads the chip and the
+   flash size and restarts the module, and writes nothing. Then upload and
+   *Flash module*.
+
+On most boards the S3's USB port does not supply 5 V itself. A module that is not on the
+motherboard needs an OTG adapter with its own power input.
+
 ## Build and flash the helper
 
 GitHub Actions builds it on every push to `helper/` (workflow *Helper build*,
@@ -87,6 +110,7 @@ Later updates of the helper itself: `POST /api/helper/update` with
 | PUT | `/api/part/{bootloader,partitions,app}` | body = file; query `offset=0x10000` (default per part), `sha256=<hex>` (checked if given), `version=<tag>` |
 | DELETE | `/api/parts` | forget the stored image |
 | POST | `/api/flash` | flash the module (async; poll status) |
+| POST | `/api/check` | connect and restart the module, writes nothing (async; poll status) |
 | POST | `/api/reset` | restart the module normally |
 | POST | `/api/helper/update` | body = helper firmware |
 

@@ -9,6 +9,9 @@
  *   - leaves all four lines high impedance the rest of the time,
  * and USB flashing from the Mac keeps working as before.
  *
+ * With the module's USB cable in the S3's own "USB" port, every job goes over
+ * USB instead (target_usb.c) and the four lines are not touched.
+ *
  * Every part is MD5-verified by the module after writing (esp-serial-flasher
  * does that in esp_loader_flash_finish). A failed write is retried with the
  * whole image; the image stays in the helper, so the module can always be
@@ -24,6 +27,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "helper.h"
+#include "target_usb.h"
 
 static const char *TAG = "target";
 
@@ -31,6 +35,7 @@ static SemaphoreHandle_t s_lock;
 static tgt_status_t s_status;
 static char s_bootlog[2048];
 static size_t s_bootlog_len;
+static bool s_usb;    // this job goes over USB, not over the wires
 
 static void set_status(tgt_state_t state, int percent, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
@@ -161,6 +166,7 @@ static const char *loader_err(esp_loader_error_t e)
 
 static esp_loader_error_t connect(esp_loader_t *loader, esp32_port_t *port)
 {
+    esp_loader_port_t *base = &port->port;
     memset(port, 0, sizeof(*port));
     port->port.ops = &s_ops;
     port->baud_rate = TGT_BAUD_START;
@@ -170,7 +176,10 @@ static esp_loader_error_t connect(esp_loader_t *loader, esp32_port_t *port)
     port->reset_pin = TGT_PIN_EN;
     port->boot_pin = TGT_PIN_IO0;
 
-    esp_loader_error_t err = esp_loader_init_serial(loader, &port->port);
+    if (s_usb) {
+        base = usb_target_port();
+    }
+    esp_loader_error_t err = esp_loader_init_serial(loader, base);
     if (err != ESP_LOADER_SUCCESS) {
         return err;
     }
@@ -226,6 +235,12 @@ static esp_loader_error_t write_part(esp_loader_t *loader, part_id_t id, const p
 
 static void capture_bootlog(void)
 {
+    s_bootlog_len = 0;
+    if (s_usb) {
+        s_bootlog_len = usb_target_read(s_bootlog, sizeof(s_bootlog) - 1, 8000);
+        s_bootlog[s_bootlog_len] = 0;
+        return;
+    }
     uart_config_t cfg = {
         .baud_rate = 115200,
         .data_bits = UART_DATA_8_BITS,
@@ -234,7 +249,6 @@ static void capture_bootlog(void)
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    s_bootlog_len = 0;
     // Receive only: the helper's TX pin stays released.
     if (uart_param_config(TGT_UART, &cfg) != ESP_OK
             || uart_set_pin(TGT_UART, UART_PIN_NO_CHANGE, TGT_PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK
@@ -251,6 +265,28 @@ static void capture_bootlog(void)
     }
     s_bootlog[s_bootlog_len] = 0;
     target_release_pins();
+}
+
+static const char *connect_error(esp_loader_error_t err)
+{
+    target_release_pins();
+    if (err != ESP_LOADER_ERROR_TIMEOUT) {
+        return "could not connect to the module";
+    }
+    return s_usb ? "module's USB chip found, but the module does not answer"
+                 : "module does not answer (cable or wiring, or not powered?)";
+}
+
+static uint32_t detect_flash_size(esp_loader_t *loader)
+{
+    uint32_t size = 0;
+    if (esp_loader_flash_detect_size(loader, &size) != ESP_LOADER_SUCCESS) {
+        return 0;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_status.flash_size = size;
+    xSemaphoreGive(s_lock);
+    return size;
 }
 
 static const char *flash_once(void)
@@ -280,18 +316,10 @@ static const char *flash_once(void)
     esp32_port_t port;
     esp_loader_error_t err = connect(&loader, &port);
     if (err != ESP_LOADER_SUCCESS) {
-        target_release_pins();
-        return err == ESP_LOADER_ERROR_TIMEOUT
-            ? "module does not answer (wiring, or not powered?)"
-            : "could not connect to the module";
+        return connect_error(err);
     }
 
-    uint32_t flash_size = 0;
-    if (esp_loader_flash_detect_size(&loader, &flash_size) == ESP_LOADER_SUCCESS) {
-        xSemaphoreTake(s_lock, portMAX_DELAY);
-        s_status.flash_size = flash_size;
-        xSemaphoreGive(s_lock);
-    }
+    uint32_t flash_size = detect_flash_size(&loader);
 
     // The app must land exactly on the partition it boots from and fit in it:
     // check against the uploaded table, or the one already in the module.
@@ -342,10 +370,34 @@ static const char *flash_once(void)
     }
 
     set_status(TGT_BUSY, 97, "restarting the module");
+    if (s_usb) {
+        usb_target_set_baud(TGT_BAUD_START);   // the speed of the module's console
+    }
     esp_loader_reset_target(&loader);
     esp_loader_deinit(&loader);
     capture_bootlog();
     return NULL;
+}
+
+// Picks USB when a serial chip is plugged into the S3's USB port, else the
+// wires. Returns an error text, or NULL.
+static const char *transport_open(void)
+{
+    set_status(TGT_BUSY, 0, "looking for the module on USB");
+    esp_err_t err = usb_target_open();
+    s_usb = err == ESP_OK;
+    if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
+        return "the device on the USB port cannot be used";
+    }
+    return NULL;
+}
+
+static void transport_close(void)
+{
+    if (s_usb) {
+        usb_target_close();
+        s_usb = false;
+    }
 }
 
 static void flash_task(void *arg)
@@ -353,7 +405,11 @@ static void flash_task(void *arg)
     (void)arg;
     const char *error = NULL;
     for (int attempt = 1; attempt <= FLASH_ATTEMPTS; attempt++) {
-        error = flash_once();
+        error = transport_open();
+        if (error == NULL) {
+            error = flash_once();
+        }
+        transport_close();
         if (error == NULL) {
             break;
         }
@@ -369,9 +425,58 @@ static void flash_task(void *arg)
     vTaskDelete(NULL);
 }
 
+// Connects, reads the chip and flash size and restarts the module. Writes nothing.
+static void check_task(void *arg)
+{
+    (void)arg;
+    const char *error = transport_open();
+    if (error == NULL) {
+        esp_loader_t loader;
+        esp32_port_t port;
+        set_status(TGT_BUSY, 30, "connecting to the module");
+        esp_loader_error_t err = connect(&loader, &port);
+        if (err != ESP_LOADER_SUCCESS) {
+            error = connect_error(err);
+            if (s_usb) {
+                usb_target_reset();
+            }
+        } else {
+            unsigned mb = detect_flash_size(&loader) / (1024 * 1024);
+            esp_loader_reset_target(&loader);
+            esp_loader_deinit(&loader);
+            if (s_usb) {
+                uint16_t vid, pid;
+                usb_target_id(&vid, &pid);
+                set_status(TGT_BUSY, 90, "connection OK over USB (%04x:%04x), ESP32 with %u MB flash", vid, pid, mb);
+            } else {
+                set_status(TGT_BUSY, 90, "connection OK over the wires, ESP32 with %u MB flash", mb);
+            }
+        }
+    }
+    transport_close();
+    if (error) {
+        set_status(TGT_FAILED, -1, "%s", error);
+    } else {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_status.state = TGT_DONE;   // keeps the message
+        s_status.percent = 100;
+        xSemaphoreGive(s_lock);
+    }
+    vTaskDelete(NULL);
+}
+
 static void reset_task(void *arg)
 {
     (void)arg;
+    const char *error = transport_open();
+    if (error || s_usb) {
+        if (s_usb) {
+            usb_target_reset();
+        }
+        transport_close();
+        set_status(error ? TGT_FAILED : TGT_IDLE, 0, "%s", error ? error : "module restarted");
+        vTaskDelete(NULL);
+    }
     drive_open_drain(TGT_PIN_IO0);   // held high (released) so it boots normally
     drive_open_drain(TGT_PIN_EN);
     gpio_set_level(TGT_PIN_EN, 0);
@@ -417,6 +522,11 @@ void target_init(void)
 esp_err_t target_start_flash(void)
 {
     return start(flash_task, "flash");
+}
+
+esp_err_t target_start_check(void)
+{
+    return start(check_task, "check");
 }
 
 esp_err_t target_start_reset(void)
