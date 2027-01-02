@@ -157,7 +157,16 @@ void test_extras() {
         CHECK(MyNotify.count == 2, "locked and unlocked again: new reminder");
     }
     {
+        Car c;   // restarted while the car sleeps: no door frames yet
+        c.tick(30 * 60);
+        CHECK(MyNotify.count == 0, "lock state not known: no reminder");
+        StandardMetrics.ms_v_env_locked->SetValue(false);
+        c.tick(10 * 60 + 5);
+        CHECK(MyNotify.count == 1, "unlocked, once the car has said so: reminder");
+    }
+    {
         Car c;
+        StandardMetrics.ms_v_env_locked->SetValue(false);
         c.cfg("warn_unlock_min", "0");
         c.tick(30 * 60);
         CHECK(MyNotify.count == 0, "warn_unlock_min 0: reminder off");
