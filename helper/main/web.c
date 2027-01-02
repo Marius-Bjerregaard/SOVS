@@ -9,6 +9,7 @@
  *                                       sha256=<hex> (optional, checked), version=<text>
  *   DELETE /api/parts            forget the stored image
  *   POST   /api/flash            write the stored image into the module (async)
+ *   POST   /api/check            connect to the module and restart it, writes nothing (async)
  *   POST   /api/reset            restart the module normally
  *   POST   /api/helper/update    body = helper firmware .bin (self update)
  *
@@ -56,6 +57,7 @@ static const char INDEX_HTML[] =
 "<button onclick=upload()>Upload</button> <button onclick=clr()>Forget stored image</button>"
 "<p><progress id=up max=100 value=0></progress></p></fieldset>"
 "<fieldset><legend>2. Flash the module</legend>"
+"<button onclick=post('/api/check')>Check connection</button> "
 "<button onclick=post('/api/flash')>Flash module</button> "
 "<button onclick=post('/api/reset')>Restart module</button>"
 "<p><progress id=fl max=100 value=0></progress></p><p id=msg></p></fieldset>"
@@ -229,6 +231,14 @@ static esp_err_t h_flash(httpd_req_t *req)
                          : send_text(req, "409 Conflict", "busy");
 }
 
+static esp_err_t h_check(httpd_req_t *req)
+{
+    touched();
+    esp_err_t err = target_start_check();
+    return err == ESP_OK ? send_text(req, "202 Accepted", "checking the connection")
+                         : send_text(req, "409 Conflict", "busy");
+}
+
 static esp_err_t h_reset(httpd_req_t *req)
 {
     touched();
@@ -361,6 +371,7 @@ esp_err_t web_start(void)
         { .uri = "/api/part/*",        .method = HTTP_PUT,    .handler = h_part },
         { .uri = "/api/parts",         .method = HTTP_DELETE, .handler = h_clear },
         { .uri = "/api/flash",         .method = HTTP_POST,   .handler = h_flash },
+        { .uri = "/api/check",         .method = HTTP_POST,   .handler = h_check },
         { .uri = "/api/reset",         .method = HTTP_POST,   .handler = h_reset },
         { .uri = "/api/helper/update", .method = HTTP_POST,   .handler = h_helper_update },
     };

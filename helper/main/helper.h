@@ -4,7 +4,8 @@
  * The helper sits permanently beside the OVMS module (LilyGo T-Call A7670E
  * V1.0). It keeps a module image in its own flash and writes it into the
  * module through the module's ROM serial bootloader (UART0 + EN + IO0), the
- * same way esptool / the macOS "Flash modul" does over USB.
+ * same way esptool / the macOS "Flash modul" does over USB. With the module's
+ * USB cable in the S3's own USB port it does it over USB instead of the wires.
  *
  * Images reach the helper over its Wi-Fi access point (web page / HTTP API)
  * or over a UART link from OVMS itself (download over cellular).
@@ -104,6 +105,7 @@ typedef struct {
 void      target_init(void);                  // releases all target pins
 void      target_release_pins(void);
 esp_err_t target_start_flash(void);           // async; ESP_ERR_INVALID_STATE if busy
+esp_err_t target_start_check(void);           // connect and restart the module, writes nothing
 esp_err_t target_start_reset(void);           // normal reboot of the module
 void      target_get_status(tgt_status_t *out);
 bool      target_busy(void);
