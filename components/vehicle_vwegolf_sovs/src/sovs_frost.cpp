@@ -153,6 +153,7 @@ void OvmsVehicleVWeGolfSovs::FrostSample(int now, time_t wall) {
 
 void OvmsVehicleVWeGolfSovs::FrostHeat(int now, time_t wall) {
     if (CmdBusy()) { FrostSchedule(now, wall, 15); return; }
+    if (IgnitionOn()) { FrostSchedule(now, wall, 10 * 60); return; }   // refused until it is off
     int   minsoc = CfgInt("frost_minsoc", SOVS_FROST_MINSOC_DEF, 0, 100);
     float soc    = StandardMetrics.ms_v_bat_soc->AsFloat();
     if (minsoc > 0 && !PluggedIn() && soc > 0.0F && soc < (float)minsoc) {

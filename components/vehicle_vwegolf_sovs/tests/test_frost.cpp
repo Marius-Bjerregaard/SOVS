@@ -83,6 +83,22 @@ void test_frost() {
         Car c;
         frost_on(c);
         c.cfg("wake_min_s", "0");
+        c.bus = true;
+        c.terminal15(true);
+        c.tick(2);
+        cabin_frame(c, 2.0F);
+        c.tick(60);
+        CHECK(!c.v->CmdPending() && MyNotify.last_subtype != "xvg.climate", "2 C, ignition on: waits, no alert");
+        c.terminal15(false);
+        c.tick(11 * 60);
+        cabin_frame(c, 2.0F);
+        c.tick(2);
+        CHECK(c.v->CmdPending(), "2 C, ignition off: climate started");
+    }
+    {
+        Car c;
+        frost_on(c);
+        c.cfg("wake_min_s", "0");
         c.tick();
         cabin_frame(c, 12.0F);
         c.tick();

@@ -99,6 +99,7 @@
 // --- Keep-warm on short stops ---------------------------------------------------
 #define SOVS_STOP_DELAY_S         20    // wait after switch-off (driver may restart)
 #define SOVS_STOP_WAIT_S          90    // then keep trying this long (busy / car not settled)
+#define SOVS_STOP_POS_MAX_AGE_S   600   // the last position counts when this fresh at switch-off
 #define SOVS_STOP_RADIUS_DEF      300   // m around a known place (xvg cc_stop_places)
 #define SOVS_STOP_MINDRIVE_DEF    3     // xvg cc_stop_mindrive: car on at least this many min
 #define SOVS_STOP_MAXDRIVE_DEF    15    // xvg cc_stop_maxdrive: longer trips only if the cabin is off
@@ -159,6 +160,9 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
 
     // True if the car is on / in gear / moving: no remote command then.
     bool Driving() const;
+    // Ignition on (terminal 15), also before the car is ready to drive: the official
+    // code refuses every start then, with an alert. Automatic starts wait instead.
+    static bool IgnitionOn() { return VWeGolfBatteryControl::IgnitionOn(); }
     // True if a charge cable is in the inlet.
     bool PluggedIn() const;
 
@@ -233,6 +237,7 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     void CmdTick(int now);
     void CmdDone(bool ok, const char* reason);
     void CmdResult(const char* result, const char* reason = "");
+    void StartFailed(const char* op, bool on);
     void UpdateReady();
 
     // --- climate run (from a confirmed ON until it ends) ---
@@ -302,6 +307,7 @@ class OvmsVehicleVWeGolfSovs : private SovsKcanAlias, public OvmsVehicleVWeGolf 
     int         m_stop_off_at = 0;
     int         m_stop_drove = 0;     // seconds the car was on before the stop
     bool        m_stop_armed = false;
+    bool        m_stop_pos_ok = false; // there was a fresh position when the car was switched off
     bool        m_stop_manual = false;
     int         m_stop_manual_at = 0;
     std::string m_stop_req_seen;

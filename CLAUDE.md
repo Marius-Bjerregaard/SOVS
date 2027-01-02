@@ -20,8 +20,8 @@ Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
   default 1). Plain `VWEG` on this board sees nothing from the car.
 - **FCAN is `can2`** (the T-Call's MCP2515, listen-only, config `xvg fcan`,
   default yes). Upstream registers and filters it itself since 2026-12 and reads
-  `0x191` (pack current/voltage) from it when the comfort bus lacks it (this
-  car), plus the charge and battery frames while the comfort bus sleeps. The
+  `0x191` (pack current/voltage) only from it since 2027-01, plus the charge and
+  battery frames while the comfort bus sleeps. The
   layer only adds its extras on top (`ChargeFrame`) and estimates `v.c.current`
   at the wall from the power (`xvg ac_voltage` 230, `xvg ac_eff` 92 %). The
   MCP2515 driver is on in `config/sdkconfig`; its second, pin-less `can3` probes
@@ -31,6 +31,11 @@ Module firmware for a 2016 VW e-Golf (LilyGo T-Call, 4 MB). See README.md.
   comfort bus on this board; the layer switches the setting off again.
 - "Cable in" (`v.d.cp`) is upstream's, from the plug status in `0x594` d[6] bits
   4-5 (checked against a charge captured on this car, 2026-12-27). Raw in `xvg.c.plug`.
+- **Ignition on (`v.e.awake`) = no starts.** Upstream refuses climate, window
+  heating and charge starts then, with an alert. Automatic starts in the layer
+  check `IgnitionOn()` and wait, so they never trigger that alert.
+- **`v.p.gpslock` drops a few seconds after the infotainment goes off** (upstream
+  since 2027-01; the position stays). Do not use it alone for a parked car.
 - **One command at a time.** Upstream refuses a second climate/charge/current
   command, with an alert, until the first has released its wake. The layer waits
   (`SOVS_CMD_SETTLE_S`, `CmdBusy()`), and holds an OFF back when it replaces an

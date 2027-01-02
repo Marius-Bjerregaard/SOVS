@@ -198,7 +198,24 @@ static void test_wake_budget() {
     CHECK(c.v->AutoWakeBlocked() == OvmsVehicleVWeGolfSovs::WAKE_OK, "0 switches both limits off");
 }
 
+static void test_ignition_on() {
+    printf("\ntest_ignition_on\n");
+    Car c;
+    c.terminal15(true);          // ignition on, not ready to drive
+    c.plug(true);
+    c.tick();
+    int n = c.v->WakeCount();
+    CHECK(c.v->CommandClimateControl(true) == Fail, "climate start refused");
+    CHECK(c.result() == "climate:on:refused:driving", "climate: the app is told why");
+    CHECK(MyNotify.last_value.find("ignition") != std::string::npos, "the official alert is sent");
+    CHECK(c.v->CommandStartCharge() == Fail, "charge start refused");
+    CHECK(c.result() == "charge:on:refused:driving", "charge: the app is told why");
+    CHECK(c.v->WakeCount() == n, "refused starts are no wake-ups");
+    CHECK(c.v->CommandClimateControl(false) == Success, "climate OFF still goes out");
+}
+
 void run_command_tests() {
+    test_ignition_on();
     test_climate_on_ok();
     test_climate_timeout();
     test_refusals();
