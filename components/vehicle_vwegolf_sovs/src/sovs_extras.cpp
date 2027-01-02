@@ -182,9 +182,8 @@ void OvmsVehicleVWeGolfSovs::LockFromDoors(const CAN_frame_t* p_frame) {
     StandardMetrics.ms_v_env_locked->SetValue(locked);
 }
 
-// FCAN (listen-only). The official code decides what it takes from here: 0x191 when
-// the comfort bus does not carry it (this car), and the charge and battery frames
-// while the comfort bus sleeps during AC charging.
+// FCAN (listen-only). The official code decides what it takes from here: 0x191 always,
+// and the charge and battery frames while the comfort bus sleeps during AC charging.
 void OvmsVehicleVWeGolfSovs::IncomingFrameCan2(CAN_frame_t* p_frame) {
     OvmsVehicleVWeGolf::IncomingFrameCan2(p_frame);
     if (p_frame->FIR.B.FF == CAN_frame_std) ChargeFrame(p_frame);

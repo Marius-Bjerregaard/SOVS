@@ -72,6 +72,17 @@ static float DistanceM(float lat1, float lon1, float lat2, float lon2) {
     return r * sqrtf(x * x + dlat * dlat);   // fine for short distances
 }
 
+// Seconds since the position was last received.
+static int PositionAge() {
+#ifdef VWEGOLF_NATIVE_TEST
+    const std::string& name = StandardMetrics.ms_v_pos_latitude->name;
+    if (!g_metrics.write_count(name)) return 86400;
+    return (int)((g_tick_count - g_metrics.written_ms[name]) / 1000);
+#else
+    return (int)StandardMetrics.ms_v_pos_latitude->Age();
+#endif
+}
+
 bool OvmsVehicleVWeGolfSovs::StopRuleApplies(time_t wall, float lat, float lon, bool gps,
                                              const char** why) {
     *why = "";
@@ -145,6 +156,9 @@ void OvmsVehicleVWeGolfSovs::KeepWarmTick(int now, time_t wall) {
         int drove = (m_stop_on_at >= 0) ? now - m_stop_on_at : 0;
         m_stop_drove = drove;
         m_stop_armed = CfgBool("cc_stop_on", false) && drove >= mindrive * 60;
+        // The official code drops v.p.gpslock a few seconds after the infotainment goes
+        // off, which can be before the decision below. The position itself stays.
+        m_stop_pos_ok = PositionAge() <= SOVS_STOP_POS_MAX_AGE_S;
     }
     m_stop_prev_on = on;
 
@@ -189,7 +203,7 @@ void OvmsVehicleVWeGolfSovs::KeepWarmTick(int now, time_t wall) {
     const char* why = "";
     if (!StopRuleApplies(wall, StandardMetrics.ms_v_pos_latitude->AsFloat(),
                          StandardMetrics.ms_v_pos_longitude->AsFloat(),
-                         StandardMetrics.ms_v_pos_gpslock->AsBool(), &why)) {
+                         m_stop_pos_ok || StandardMetrics.ms_v_pos_gpslock->AsBool(), &why)) {
         ESP_LOGI(TAG, "Keep-warm: not started (%s)", why);
         m_stop_armed = false;
         return;
@@ -200,7 +214,7 @@ void OvmsVehicleVWeGolfSovs::KeepWarmTick(int now, time_t wall) {
         m_stop_armed = false;
         return;
     }
-    if (busy || Driving()) return;   // try again next second
+    if (busy || Driving() || IgnitionOn()) return;   // try again next second
     WakeVerdict wake = AutoWakeBlocked();
     if (wake == WAKE_TOO_SOON) return;
     if (wake == WAKE_DAY_LIMIT) {
@@ -290,6 +304,7 @@ void OvmsVehicleVWeGolfSovs::PlanTick(int now, time_t wall) {
     if (Driving()) return;
     // The official charge stop would end a running climate: wait for it.
     if (want_stop && StandardMetrics.ms_v_env_hvac->AsBool()) return;
+    if (want_start && IgnitionOn()) return;                  // refused until it is off
     if (want_start) {
         // Wake budget (a pause is an OFF and is never held back).
         WakeVerdict wake = AutoWakeBlocked();

@@ -72,6 +72,20 @@ static void test_no_restart_near_end() {
     CHECK(c.result() == "climate:on:ok", "no restart, no OFF");
 }
 
+static void test_no_restart_ignition_on() {
+    printf("\ntest_no_restart_ignition_on\n");
+    Car c;
+    c.cfg("cc_dur_manual", "30");
+    c.climate_on_confirmed();
+    c.tick(5 * 60);
+    MyNotify = OvmsNotify{};
+    c.terminal15(true);
+    c.hvac(false);
+    c.tick(SOVS_CC_RESTART_PAUSE + 5);
+    CHECK(!c.v->RunActive() && c.result() == "climate:on:ok", "ignition on: no restart, run over");
+    CHECK(MyNotify.last_subtype != "xvg.climate", "...and no alert");
+}
+
 static void test_restart_failed_retry() {
     printf("\ntest_restart_failed_retry\n");
     Car c;
@@ -196,6 +210,7 @@ void run_climate_run_tests() {
     test_autostop();
     test_restart();
     test_no_restart_near_end();
+    test_no_restart_ignition_on();
     test_restart_failed_retry();
     test_restart_gives_up();
     test_manual_off_ends_run();

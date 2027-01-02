@@ -86,7 +86,7 @@ bool OvmsVehicleVWeGolfSovs::CfgBool(const char* key, bool def) {
 }
 
 // Remote climate/charge is only for a parked, switched-off car. The official
-// controller does not check this itself.
+// controller only refuses starts, and only for the ignition (IgnitionOn()).
 bool OvmsVehicleVWeGolfSovs::Driving() const {
     if (StandardMetrics.ms_v_env_on->AsBool()) return true;             // ready to drive
     if (StandardMetrics.ms_v_pos_speed->AsFloat() > 0.5F) return true;  // moving
@@ -278,6 +278,15 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::CommandClimateControl(boo
     return ClimateControl(enable, MANUAL);
 }
 
+// The official code did not take the command. With the ignition on it refuses every
+// start; the app knows that as "driving".
+void OvmsVehicleVWeGolfSovs::StartFailed(const char* op, bool on) {
+    if (on && IgnitionOn())
+        SetCmdResult(op, "on", "refused", "driving");
+    else
+        SetCmdResult(op, on ? "on" : "off", "failed");
+}
+
 OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::ClimateControl(bool on, Origin origin) {
     OvmsRecMutexLock lock(&m_mutex);
     const char* target = on ? "on" : "off";
@@ -309,12 +318,12 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::ClimateControl(bool on, O
         m_run.restart_due_at   = 0;
         m_run.restart_inflight = false;
     }
-    WakeNote();
     if (!send_at && OvmsVehicleVWeGolf::CommandClimateControl(on) != Success) {
-        SetCmdResult("climate", target, "failed", "");
+        StartFailed("climate", on);
         if (!on) m_run.off_requested = false;
         return Fail;
     }
+    WakeNote();   // not before: a refused command wakes nothing
     CmdBegin(OP_CLIMATE, on, 0, origin);
     m_cmd.send_at = m_cmd.send_latest = send_at;   // sent by CmdTick when set
     return Success;
@@ -343,13 +352,13 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::Charge(bool on, Origin or
         SetCmdResult("charge", target, "refused", refuse);
         return Fail;
     }
-    WakeNote();
     vehicle_command_t res = on ? OvmsVehicleVWeGolf::CommandStartCharge()
                                : OvmsVehicleVWeGolf::CommandStopCharge();
     if (res != Success) {
-        SetCmdResult("charge", target, "failed", "");
+        StartFailed("charge", on);
         return Fail;
     }
+    WakeNote();
     CmdBegin(OP_CHARGE, on, 0, origin);
     return Success;
 }
@@ -365,7 +374,6 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::CommandSetChargeCurrent(u
         SetCmdResult("climit", amps, "refused", refuse);
         return Fail;
     }
-    WakeNote();
     // The car's own menu has 5, 10, 13 and "Max" (sent as 32); with "Max" it charges
     // with what its on-board charger can do, 16 A on this car. A request above 13 A
     // therefore means "Max", anything lower the nearest step. The official code
@@ -377,6 +385,7 @@ OvmsVehicle::vehicle_command_t OvmsVehicleVWeGolfSovs::CommandSetChargeCurrent(u
         SetCmdResult("climit", amps, "failed", "");
         return Fail;
     }
+    WakeNote();
     m_climit_req = (int)limit;
     CmdBegin(OP_CLIMIT, true, (int)send, MANUAL);
     return Success;

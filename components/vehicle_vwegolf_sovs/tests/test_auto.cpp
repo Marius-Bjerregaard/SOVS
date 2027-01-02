@@ -11,6 +11,20 @@ static void drive(Car& c, int seconds) {
     c.ignition(false);
 }
 
+// One second with the GPS frames of the infotainment: a 3D fix at 55.7 N 12.5 E.
+static void gps_tick(Car& c, uint32_t utc) {
+    CAN_frame_t f{};
+    f.origin = c.v->m_can3;
+    f.FIR.B.DLC = 8;
+    f.MsgID = 0x485;
+    f.data.u64 = (uint64_t)utc << 32;
+    c.v->IncomingFrameCan3(&f);
+    f.MsgID = 0x486;
+    f.data.u64 = 55700000ULL | (12500000ULL << 27) | (9ULL << 57) | (3ULL << 62);
+    c.v->IncomingFrameCan3(&f);
+    c.tick();
+}
+
 void test_auto() {
     printf("\n== keep-warm: automatic ==\n");
     {
@@ -96,6 +110,39 @@ void test_auto() {
         drive(c, 5 * 60);
         c.tick(30);
         CHECK(c.v->CmdPending(), "away from known places: started");
+    }
+    {
+        Car c;
+        c.cfg("cc_stop_on", "yes");
+        c.cfg("cc_stop_places", "55.6000,12.5000,300");
+        c.ignition(true);
+        for (int i = 0; i < 5 * 60; i++) gps_tick(c, (uint32_t)WED_NOON + i);
+        CHECK(StandardMetrics.ms_v_pos_gpslock->AsBool(), "GPS lock while driving");
+        c.ignition(false);
+        c.tick(SOVS_STOP_DELAY_S - 2);   // the infotainment is off: no more GPS frames
+        CHECK(!StandardMetrics.ms_v_pos_gpslock->AsBool(), "GPS lock gone before the decision");
+        c.tick(4);
+        CHECK(c.v->CmdPending(), "position from just before the stop still counts: started");
+    }
+    {
+        Car c;
+        c.cfg("cc_stop_on", "yes");
+        c.cfg("cc_stop_places", "55.6000,12.5000,300");
+        gps_tick(c, (uint32_t)WED_NOON);
+        drive(c, SOVS_STOP_POS_MAX_AGE_S + 60);
+        c.tick(60);
+        CHECK(!c.v->CmdPending(), "position too old at the stop: nothing");
+    }
+    {
+        Car c;
+        c.cfg("cc_stop_on", "yes");
+        drive(c, 5 * 60);
+        c.terminal15(true);
+        c.tick(40);
+        CHECK(!c.v->CmdPending() && MyNotify.last_subtype != "xvg.climate", "ignition still on: waits");
+        c.terminal15(false);
+        c.tick(2);
+        CHECK(c.v->CmdPending(), "ignition off: started");
     }
     {
         Car c;
@@ -213,6 +260,24 @@ void test_auto() {
             c.tick(SOVS_CMD_TIMEOUT_S + SOVS_PLAN_RETRY_S);   // never confirmed
         }
         CHECK(tries == SOVS_PLAN_MAX_ATTEMPTS, "start that never takes: limited attempts");
+    }
+    {
+        Car c;
+        c.v->m_auto_tick_off = true;
+        StandardMetrics.ms_v_bat_soc->SetValue(50.0F);
+        char plan[64];
+        snprintf(plan, sizeof(plan), "%ld-%ld", (long)WED_NOON, (long)WED_NOON + 3600);
+        c.cfg("chg_plan", plan);
+        c.plug(true);
+        c.terminal15(true);
+        for (int i = 0; i < SOVS_PLAN_MAX_ATTEMPTS + 2; i++) {
+            c.v->AutoTickForTest(c.now, WED_NOON + 10);
+            c.tick(SOVS_PLAN_RETRY_S);
+        }
+        CHECK(!c.v->CmdPending() && MyNotify.last_subtype != "xvg.charge", "ignition on: the plan waits, no alert");
+        c.terminal15(false);
+        c.v->AutoTickForTest(c.now, WED_NOON + 400);
+        CHECK(c.v->CmdPending() && c.result() == "charge:on:busy", "ignition off: charge started");
     }
     {
         Car c;

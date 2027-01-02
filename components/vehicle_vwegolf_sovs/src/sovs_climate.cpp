@@ -94,6 +94,7 @@ void OvmsVehicleVWeGolfSovs::RunTick(int now) {
         return;
     }
     if (now < m_run.restart_due_at) return;
+    if (IgnitionOn()) { RunEnd("ignition on"); return; }   // someone is using the car
 
     // Restart: an AUTOMATIC start.
     const char* blocked = nullptr;

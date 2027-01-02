@@ -56,6 +56,7 @@ struct Car {
     void charging(bool on) { StandardMetrics.ms_v_charge_inprogress->SetValue(on); }
     void plug(bool in)     { StandardMetrics.ms_v_door_chargeport->SetValue(in); }
     void ignition(bool on) { StandardMetrics.ms_v_env_on->SetValue(on); }
+    void terminal15(bool on) { StandardMetrics.ms_v_env_awake->SetValue(on); }   // ignition, not ready yet
     void cfg(const char* key, const char* val) { MyConfig.SetParamValue("xvg", key, val); }
 
     // xvg.v.cmd.result without the leading "<seq>:".
